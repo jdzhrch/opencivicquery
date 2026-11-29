@@ -13,6 +13,9 @@ from opencivicquery.sources.muckrock import (
     CONTACTS_WARNING,
     FILES_WARNING,
     MAX_FILE_LISTS,
+    MAX_FILE_ROWS,
+    MAX_MESSAGE_TEXT,
+    MESSAGE_TEXT_BUDGET,
     MUCKROCK_HOST,
     NO_FILES_RULE,
     NO_FILES_WARNING,
@@ -391,7 +394,7 @@ async def test_file_lists_beyond_the_cap_make_the_answer_partial() -> None:
     file_lists = [request for request in requests if request.url.path == "/api_v2/files/"]
     assert len(file_lists) == MAX_FILE_LISTS
     assert found.result.completeness == Completeness.TRUNCATED
-    assert any("files of 2 messages were not read" in warning for warning in found.warnings)
+    assert any("files of 2 messages were not all listed" in warning for warning in found.warnings)
     assert found.escalations == []
 
 
@@ -586,3 +589,116 @@ async def test_a_scrubbed_title_also_raises_the_contacts_warning() -> None:
 
     assert found.result.rows[0]["title"] == "Records for [email removed]"
     assert CONTACTS_WARNING in found.warnings
+
+
+def notices(count: int, length: int) -> dict[str, Any]:
+    return {
+        "next": None,
+        "results": [
+            {
+                "id": 900 + day,
+                "datetime": f"2026-01-{day:02d}T10:00:00Z",
+                "response": True,
+                "subject": "Extension",
+                "communication": f"Notice {day}. " + "x" * length,
+                "status": "processed",
+                "files": [],
+                "from_user": 3,
+            }
+            for day in range(1, count + 1)
+        ],
+    }
+
+
+def answering_notices(payload: dict[str, Any]) -> tuple[MuckRock, list[httpx.Request]]:
+    def route(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api_v2/communications/":
+            return httpx.Response(200, json=payload)
+        return default_route(request)
+
+    return muckrock_answering(route)
+
+
+@pytest.mark.asyncio
+async def test_many_long_messages_share_one_text_budget() -> None:
+    # checked 2026-11-29: request 180466 had 23 notices near 4,000 characters each.
+    source, _ = answering_notices(notices(23, 5_000))
+
+    found = await source.get_request(request_id=1486).run()
+
+    texts = [message["text"] for message in found.result.rows[0]["messages"]]
+    assert len(texts) == 23
+    assert all(text.startswith("Notice ") and text.endswith(" ...") for text in texts)
+    assert sum(len(text) for text in texts) <= MESSAGE_TEXT_BUDGET + 23 * 4
+    assert found.result.completeness == Completeness.TRUNCATED
+    assert any(f"share {MESSAGE_TEXT_BUDGET:,} characters" in warning for warning in found.warnings)
+
+
+@pytest.mark.asyncio
+async def test_few_long_messages_keep_the_per_message_limit() -> None:
+    source, _ = answering_notices(notices(2, 5_000))
+
+    found = await source.get_request(request_id=1486).run()
+
+    texts = [message["text"] for message in found.result.rows[0]["messages"]]
+    assert all(len(text) == MAX_MESSAGE_TEXT + 4 for text in texts)
+    assert any(f"at most {MAX_MESSAGE_TEXT:,} each" in warning for warning in found.warnings)
+
+
+@pytest.mark.asyncio
+async def test_short_messages_leave_room_for_one_long_reply() -> None:
+    payload = notices(12, 290)
+    reply = "Final answer. " + "y" * 3_486
+    payload["results"][-1]["communication"] = reply
+
+    source, _ = answering_notices(payload)
+
+    found = await source.get_request(request_id=1486).run()
+
+    texts = [message["text"] for message in found.result.rows[0]["messages"]]
+    assert texts[-1] == reply
+    assert not any(text.endswith(" ...") for text in texts)
+    assert found.result.completeness == Completeness.COMPLETE
+
+
+@pytest.mark.asyncio
+async def test_a_cut_never_splits_a_contact_marker() -> None:
+    payload = notices(1, 0)
+    payload["results"][0]["communication"] = "x" * (MAX_MESSAGE_TEXT - 5) + " a@b.org later"
+
+    source, _ = answering_notices(payload)
+
+    found = await source.get_request(request_id=1486).run()
+
+    text = found.result.rows[0]["messages"][0]["text"]
+    assert text.endswith(" ...") and "[email" not in text
+
+
+@pytest.mark.asyncio
+async def test_files_beyond_the_row_cap_are_counted_as_not_listed() -> None:
+    payload = notices(1, 10)
+    payload["results"][0]["files"] = [1]
+
+    def route(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api_v2/communications/":
+            return httpx.Response(200, json=payload)
+        if request.url.path == "/api_v2/files/":
+            many = [
+                {
+                    "id": n,
+                    "title": f"File {n}",
+                    "pages": 1,
+                    "ffile": f"https://cdn.muckrock.com/{n}.pdf",
+                }
+                for n in range(MAX_FILE_ROWS + 10)
+            ]
+            return httpx.Response(200, json={"next": None, "results": many})
+        return default_route(request)
+
+    source, _ = muckrock_answering(route)
+
+    found = await source.get_request(request_id=1486).run()
+
+    assert len(found.result.rows[0]["files"]) == MAX_FILE_ROWS
+    assert found.result.completeness == Completeness.TRUNCATED
+    assert any("files of 1 messages were not all listed" in warning for warning in found.warnings)

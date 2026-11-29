@@ -11,7 +11,9 @@ from opencivicquery.sources.base import SourceError, SourceQueryError
 from opencivicquery.sources.nextrequest import (
     CONTACTS_WARNING,
     DOCUMENTS_WARNING,
+    EVENT_TEXT_BUDGET,
     LINK_RULE,
+    MAX_DOCUMENTS,
     MAX_LIST_TEXT,
     NEXTREQUEST_HOST,
     NO_DOCUMENTS_RULE,
@@ -558,3 +560,74 @@ async def test_a_pinned_event_missing_from_the_history_is_kept() -> None:
 
     events = found.result.rows[0]["events"]
     assert [event["event"] for event in events] == ["Note", "Request Closed", "Request Opened"]
+
+
+def history(events: list[dict[str, Any]]) -> RecordsRequests:
+    portal, _ = portal_answering(
+        routes(
+            request_answers(
+                **{
+                    "/client/requests/22-5613/timeline": httpx.Response(
+                        200, json={"total_count": len(events), "timeline": events}
+                    )
+                }
+            )
+        )
+    )
+    return portal
+
+
+def event(day: int, text: str) -> dict[str, Any]:
+    return {
+        "timeline_id": day,
+        "timeline_name": "Extension",
+        "timeline_display_text": f"<p>{text}</p>",
+        "timeline_byline": f"May {day}, 2026, 9:00am by Staff",
+    }
+
+
+@pytest.mark.asyncio
+async def test_many_long_events_share_one_text_budget() -> None:
+    portal = history([event(day, f"Notice {day}. " + "x" * 5_000) for day in range(1, 24)])
+
+    found = await portal.get_request(request_id="22-5613").run()
+
+    texts = [row["text"] for row in found.result.rows[0]["events"]]
+    assert len(texts) == 23
+    assert all(text.startswith("Notice ") and text.endswith(" ...") for text in texts)
+    assert sum(len(text) for text in texts) <= EVENT_TEXT_BUDGET + 23 * 4
+    assert found.result.completeness == Completeness.TRUNCATED
+    assert any(f"share {EVENT_TEXT_BUDGET:,} characters" in warning for warning in found.warnings)
+
+
+@pytest.mark.asyncio
+async def test_short_events_leave_room_for_the_closing_reason() -> None:
+    closing = "Closed because no records exist. " + "z" * 2_967
+    portal = history([event(1, closing)] + [event(day, "Extended.") for day in range(2, 40)])
+
+    found = await portal.get_request(request_id="22-5613").run()
+
+    assert found.result.rows[0]["events"][0]["text"] == closing
+    assert found.result.completeness == Completeness.COMPLETE
+
+
+@pytest.mark.asyncio
+async def test_documents_beyond_the_cap_are_counted_as_not_listed() -> None:
+    documents = {
+        "total_documents_count": MAX_DOCUMENTS + 5,
+        "documents": [
+            {**DOCUMENTS["documents"][0], "id": n, "title": f"Doc {n}.pdf"}
+            for n in range(1, MAX_DOCUMENTS + 6)
+        ],
+    }
+    portal, _ = portal_answering(
+        routes(
+            request_answers(**{"/client/request_documents": httpx.Response(200, json=documents)})
+        )
+    )
+
+    found = await portal.get_request(request_id="22-5613").run()
+
+    assert len(found.result.rows[0]["documents"]) == MAX_DOCUMENTS
+    assert found.result.completeness == Completeness.TRUNCATED
+    assert any(f"listed {MAX_DOCUMENTS:,}" in warning for warning in found.warnings)

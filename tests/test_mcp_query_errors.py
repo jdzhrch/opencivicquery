@@ -1974,3 +1974,93 @@ async def test_muckrock_tools_keep_the_account_out_of_answers_logs_and_snapshots
     assert all(password not in str(request.url) for request in sent)
     events = audit_events(caplog, logger_name)
     assert [event["action"] for event in events] == ["get_muckrock_request"]
+
+
+@pytest.mark.asyncio
+async def test_a_long_muckrock_request_fits_one_answer_with_its_snapshot_first(
+    monkeypatch: pytest.MonkeyPatch,
+    write_deployment: Callable[..., Path],
+    tmp_path: Path,
+) -> None:
+    # checked 2026-11-29: request 180466 had 23 monthly notices, each quoting the whole
+    # request, and came to 102,519 characters before the text budget.
+    request_text = "We ask for the department’s drone records. " * 80
+    notices = [
+        {
+            "id": 900 + day,
+            "datetime": f"2026-01-{day:02d}T10:00:00Z",
+            "response": True,
+            "subject": "Extension",
+            "communication": f"Notice {day}. You requested “{request_text}”",
+            "status": "processed",
+            "files": [5000 + day] if day <= 8 else [],
+            "from_user": 3,
+        }
+        for day in range(1, 24)
+    ]
+
+    def muckrock_api(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.url.host == "accounts.muckrock.com":
+            return httpx.Response(200, json={"access": "test-token"})
+        if path == "/api_v2/requests/180466/":
+            detail = {
+                "id": 180466,
+                "title": "Drones",
+                "slug": "drones",
+                "status": "processed",
+                "agency": 5,
+                "datetime_submitted": "2025-01-26T10:00:00Z",
+                "requested_docs": request_text,
+            }
+            return httpx.Response(200, json=detail)
+        if path == "/api_v2/agencies/5/":
+            return httpx.Response(200, json={"id": 5, "name": "Police", "jurisdiction": 141})
+        if path == "/api_v2/jurisdictions/141/":
+            return httpx.Response(200, json={"id": 141, "name": "San Francisco", "slug": "sf"})
+        if path == "/api_v2/communications/":
+            return httpx.Response(200, json={"next": None, "results": notices})
+        if path == "/api_v2/files/":
+            files = [
+                {
+                    "id": n,
+                    "title": f"Release part {n}",
+                    "pages": 3,
+                    "ffile": f"https://cdn.muckrock.com/foia_files/release-{n}.pdf",
+                    "doc_id": 100000 + n,
+                }
+                for n in range(100)
+            ]
+            return httpx.Response(200, json={"next": None, "results": files})
+        return httpx.Response(404, json={"detail": "Not found."})
+
+    api_client = httpx.AsyncClient(transport=httpx.MockTransport(muckrock_api))
+    monkeypatch.setattr(
+        mcp_server, "MuckRock", lambda **kwargs: MuckRock(client=api_client, **kwargs)
+    )
+    server, http_client, _, _ = build_test_server(
+        monkeypatch,
+        write_deployment,
+        tmp_path,
+        settings_overrides={
+            "tools": ("get_muckrock_request",),
+            "muckrock_username": "newsroom",
+            "muckrock_password": "test-password",
+        },
+    )
+    try:
+        async with Client(server, mode="legacy") as client:
+            opened = await client.call_tool(
+                "get_muckrock_request",
+                {"request_id": 180466, "reporter_question": "Did SFPD answer?"},
+            )
+    finally:
+        await http_client.aclose()
+        await api_client.aclose()
+
+    assert opened.is_error is False
+    text = opened.content[0].text
+    assert len(text) < 70_000
+    assert "’" in text and "\\u2019" not in text
+    assert text.index('"snapshot"') < text.index('"rows"')
+    assert opened.structured_content["completeness"] == "truncated"

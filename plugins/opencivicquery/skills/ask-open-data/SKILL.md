@@ -152,7 +152,7 @@ Every response from `query_dataset` and the lookup tools, such as `geocode_addre
 
 - **`source_url` is the public dataset page.** An editor or a reader can open it.
 - **`query_url` reruns the exact query on the agency's portal** and shows the result as of the moment someone opens it.
-- **The snapshot URI is private evidence.** Nobody can click it. It freezes the exact rows and query so the figure can be reproduced after the agency revises its records. To show what is inside, call `get_snapshot` and paste the rows. A temporary snapshot expires after 90 days, so when a figure is heading for print, call `pin_snapshot` and say that you did.
+- **The snapshot URI is private evidence.** Nobody can click it. It freezes the exact rows and query so the figure can be reproduced after the agency revises its records. To show what is inside, call `get_snapshot` and paste the rows. On the hosted server a temporary snapshot expires after 90 days. The desktop extension keeps its snapshots as files on the reporter's computer and never deletes them. Either way, when a figure is heading for print, call `pin_snapshot` and say that you did.
 
 ## What you hand back
 

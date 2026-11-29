@@ -29,7 +29,13 @@ import httpx
 from opencivicquery.models import Completeness, SourceQueryResult
 from opencivicquery.sources.base import Lookup, PreparedLookup, SourceError, SourceQueryError
 from opencivicquery.sources.http import FixedHostClient
-from opencivicquery.sources.nextrequest import EMAIL_MARK, PHONE_MARK, _without_contacts
+from opencivicquery.sources.nextrequest import (
+    EMAIL_MARK,
+    PHONE_MARK,
+    _capped,
+    _text_limits,
+    _without_contacts,
+)
 from opencivicquery.sources.sfgov import clean_text, html_to_text
 
 MUCKROCK_HOST = "www.muckrock.com"
@@ -51,6 +57,16 @@ MAX_FILE_LISTS = 8
 MAX_LIST_TEXT = 500
 MAX_REQUEST_TEXT = 20_000
 MAX_MESSAGE_TEXT = 4_000
+MESSAGE_TEXT_BUDGET = 30_000
+"""Characters of message text in one answer. Short messages keep all their text and long ones
+share the rest, each at most MAX_MESSAGE_TEXT.
+
+checked 2026-11-29: request 180466 had 23 messages near 4,000 characters each, because each
+monthly extension notice quotes the whole request. The answer came to 102,519 characters,
+Claude saved it to a file instead of reading it, and the snapshot at its end went unread.
+"""
+MAX_FILE_ROWS = 50
+"""Files listed in one answer. A release of 100 files would add about 30,000 characters."""
 MIN_TEXT_LENGTH = 2
 MAX_TEXT_LENGTH = 200
 MAX_PLACE_LENGTH = 80
@@ -286,12 +302,6 @@ def _text(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     return _without_contacts(html_to_text(value) if "<" in value else clean_text(value))
-
-
-def _capped(text: str | None, limit: int) -> tuple[str | None, bool]:
-    if text is None or len(text) <= limit:
-        return text, False
-    return text[:limit].rstrip() + " ...", True
 
 
 def _has_marks(*texts: Any) -> bool:
@@ -713,8 +723,12 @@ class MuckRock:
             files = []
             lists_read = 0
             unread_lists = 0
-            for item in messages:
-                text, cut = _capped(_text(item.get("communication")), MAX_MESSAGE_TEXT)
+            texts = [_text(item.get("communication")) for item in messages]
+            limits = _text_limits(
+                [len(text or "") for text in texts], MESSAGE_TEXT_BUDGET, MAX_MESSAGE_TEXT
+            )
+            for item, full_text, limit in zip(messages, texts, limits, strict=True):
+                text, cut = _capped(full_text, limit)
                 cut_messages += cut
                 file_ids = item.get("files") if isinstance(item.get("files"), list) else []
                 message_rows.append(
@@ -730,7 +744,7 @@ class MuckRock:
                 communication_id = _integer(item.get("id"))
                 if not file_ids or communication_id is None:
                     continue
-                if lists_read >= MAX_FILE_LISTS:
+                if lists_read >= MAX_FILE_LISTS or len(files) >= MAX_FILE_ROWS:
                     unread_lists += 1
                     continue
                 lists_read += 1
@@ -740,9 +754,10 @@ class MuckRock:
                 found = listing.get("results") if isinstance(listing, dict) else None
                 if not isinstance(found, list):
                     raise SourceError(f"The {SOURCE_NAME} returned no file list")
-                if listing.get("next"):
+                records = [record for record in found if isinstance(record, dict)]
+                if listing.get("next") or len(files) + len(records) > MAX_FILE_ROWS:
                     unread_lists += 1
-                files.extend(_file_row(record) for record in found if isinstance(record, dict))
+                files.extend(_file_row(record) for record in records[: MAX_FILE_ROWS - len(files)])
 
             request_text, cut = _capped(_text(detail.get("requested_docs")), MAX_REQUEST_TEXT)
             agency_name = agency.get("name") if isinstance(agency, dict) else None
@@ -788,14 +803,16 @@ class MuckRock:
                 )
             if unread_lists:
                 warnings.append(
-                    f"The files of {unread_lists} messages were not read, to stay within "
-                    "MuckRock's request limit. Open the request page for every file."
+                    f"The files of {unread_lists} messages were not all listed, to stay within "
+                    f"MuckRock's request limit and {MAX_FILE_ROWS} files an answer. Open the "
+                    "request page for every file."
                 )
             if cut or cut_messages:
                 warnings.append(
-                    "Some text was cut: the request at "
-                    f"{MAX_REQUEST_TEXT:,} characters, each message at {MAX_MESSAGE_TEXT:,}. "
-                    "Read the whole text on the request page before you quote it."
+                    f"Some text was cut: the request at {MAX_REQUEST_TEXT:,} characters, and "
+                    f"long messages so that all messages share {MESSAGE_TEXT_BUDGET:,} "
+                    f"characters, at most {MAX_MESSAGE_TEXT:,} each. Read the whole text on the "
+                    "request page before you quote it."
                 )
             if row["agency"] is None:
                 warnings.append(

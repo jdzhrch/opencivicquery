@@ -48,6 +48,16 @@ MAX_RAW_INPUT_LENGTH = 1_000
 MAX_LIST_TEXT = 500
 MAX_REQUEST_TEXT = 20_000
 MAX_EVENT_TEXT = 4_000
+EVENT_TEXT_BUDGET = 30_000
+"""Characters of history event text in one answer. Short events keep all their text and long
+ones share the rest, each at most MAX_EVENT_TEXT.
+
+Set to match MuckRock's message budget; no portal request was checked for it. On MuckRock,
+request 180466 (checked 2026-11-29) made a 102,519-character answer that Claude saved to a file
+instead of reading, so the snapshot went unread.
+"""
+MAX_DOCUMENTS = 50
+"""Documents listed in one answer. The portal's own count says how many more exist."""
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 # Our own bounds. checked 2026-11-28: one request's text ran to 30,153 characters, and a
 # page of 100 police requests came to about 0.4 MB.
@@ -296,9 +306,29 @@ def _long_date(value: Any) -> str | None:
 
 
 def _capped(text: str | None, limit: int) -> tuple[str | None, bool]:
+    """Cut text to `limit` characters, never inside a contact marker."""
     if text is None or len(text) <= limit:
         return text, False
-    return text[:limit].rstrip() + " ...", True
+    head = text[:limit]
+    opening = head.rfind("[")
+    if opening > head.rfind("]") and text.startswith((EMAIL_MARK, PHONE_MARK), opening):
+        head = head[:opening]
+    return head.rstrip() + " ...", True
+
+
+def _text_limits(lengths: list[int], budget: int, ceiling: int) -> list[int]:
+    """Share `budget` characters among texts: short ones keep everything, long ones split the rest.
+
+    Each limit is at most `ceiling`. The shortest texts are served first, so a text is cut only
+    when it is longer than an even share of what the shorter texts left.
+    """
+    limits = [0] * len(lengths)
+    left = budget
+    order = sorted(range(len(lengths)), key=lengths.__getitem__)
+    for done, index in enumerate(order):
+        limits[index] = min(ceiling, left // (len(order) - done))
+        left -= min(lengths[index], limits[index])
+    return limits
 
 
 def _without_contacts(text: str | None) -> str | None:
@@ -383,14 +413,17 @@ def _document_row(document: Any) -> dict[str, Any]:
     }
 
 
-def _event_row(event: Any) -> tuple[dict[str, Any], bool]:
-    """One history event and whether its text was cut."""
+def _event_text(event: Any) -> str | None:
+    """One history event's text with contacts replaced, before any cut."""
     if not isinstance(event, dict):
         raise SourceError(f"The {SOURCE_NAME} returned a malformed history event")
+    return _without_contacts(html_to_text(event.get("timeline_display_text")))
+
+
+def _event_row(event: Any, limit: int = MAX_EVENT_TEXT) -> tuple[dict[str, Any], bool]:
+    """One history event and whether its text was cut to `limit` characters."""
+    text, cut = _capped(_event_text(event), limit)
     name = event.get("timeline_name")
-    text, cut = _capped(
-        _without_contacts(html_to_text(event.get("timeline_display_text"))), MAX_EVENT_TEXT
-    )
     # checked 2026-11-28: the byline reads "February  3, 2023,  4:57pm by Staff". Only the
     # date is kept, so no name in a byline reaches the answer.
     row = {
@@ -669,8 +702,12 @@ class RecordsRequests:
 
             text, cut = _capped(_request_text(detail.get("request_text")), MAX_REQUEST_TEXT)
             departments = detail.get("department_names")
-            document_rows = [_document_row(document) for document in documents]
-            read_events = [_event_row(event) for event in events]
+            document_rows = [_document_row(document) for document in documents[:MAX_DOCUMENTS]]
+            lengths = [len(_event_text(event) or "") for event in events]
+            limits = _text_limits(lengths, EVENT_TEXT_BUDGET, MAX_EVENT_TEXT)
+            read_events = [
+                _event_row(event, limit) for event, limit in zip(events, limits, strict=True)
+            ]
             event_rows = [row for row, _ in read_events]
             events_cut = sum(cut for _, cut in read_events)
             row = {
@@ -728,12 +765,13 @@ class RecordsRequests:
                 )
             if events_cut:
                 warnings.append(
-                    f"{events_cut} history event text was cut to its first {MAX_EVENT_TEXT:,} "
-                    "characters. Read the whole event on the request page before you quote it."
+                    f"{events_cut} history event text was cut so that the events share "
+                    f"{EVENT_TEXT_BUDGET:,} characters, at most {MAX_EVENT_TEXT:,} each. Read the "
+                    "whole event on the request page before you quote it."
                     if events_cut == 1
-                    else f"{events_cut} history event texts were cut to their first "
-                    f"{MAX_EVENT_TEXT:,} characters. Read the whole events on the request page "
-                    "before you quote them."
+                    else f"{events_cut} history event texts were cut so that the events share "
+                    f"{EVENT_TEXT_BUDGET:,} characters, at most {MAX_EVENT_TEXT:,} each. Read "
+                    "the whole events on the request page before you quote them."
                 )
             if _has_marks(text) or any(_has_marks(event["text"]) for event in event_rows):
                 warnings.append(CONTACTS_WARNING)

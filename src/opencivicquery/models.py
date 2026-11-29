@@ -348,11 +348,13 @@ class QuerySnapshot(BaseModel):
 
 
 class QueryResponse(BaseModel):
+    """One answer. Rows come last, so a client that reads only the start of a long answer
+    still sees the warnings, the rules, and the snapshot."""
+
     dataset_id: str
     dataset_name: str
     domain: str
     source_url: str
-    rows: list[dict[str, Any]]
     returned_row_count: int
     completeness: Completeness
     source_updated_at: str | None = None
@@ -366,6 +368,7 @@ class QueryResponse(BaseModel):
     truncation_total_unit: Literal["rows"] | None = None
     truncation_evidence: TruncationEvidence | None = None
     snapshot: SnapshotReference
+    rows: list[dict[str, Any]]
 
 
 class PackSummary(BaseModel):

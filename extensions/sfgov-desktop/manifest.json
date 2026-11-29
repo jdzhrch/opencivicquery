@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "opencivicquery-sfgov",
   "display_name": "OpenCivicQuery: SF.gov and MuckRock",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Live answers from San Francisco's city website, SF.gov, and public records requests that others filed through MuckRock, each with evidence a reporter can cite.",
   "long_description": "OpenCivicQuery's local tools, run on your own computer.\n\nSF.gov tools read the content interface behind www.sf.gov directly, so answers are live and cover every agency on the site.\n\n- **find_sfgov_news** lists an agency's news pages in a date range.\n- **find_sfgov_meetings** lists a board's or commission's meeting pages in a date range, with the files attached to each page, such as minutes, and video links.\n- **search_sfgov** finds pages by words in the title, or files in SF.gov's document library.\n- **get_sfgov_page** returns the text of one news or meeting page.\n\nMuckRock tools use your newsroom's own MuckRock account, which you enter in this extension's settings. A free account is enough.\n\n- **search_muckrock_requests** finds requests others filed with a city's or county's agencies.\n- **get_muckrock_request** reads one request: the messages with the agency and the files it sent.\n\nEvery answer carries warnings, presentation rules, and an evidence snapshot saved on this computer under ~/.opencivicquery/snapshots; pin_snapshot and get_snapshot keep and read them.",
   "author": {

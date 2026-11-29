@@ -387,7 +387,7 @@ def _error_result(error: dict[str, Any]) -> CallToolResult:
     # exception. Text carries the same payload for clients that ignore structuredContent.
     payload = {"error": {"argument": None, "http_status": None, **error}}
     return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(payload))],
+        content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))],
         structured_content=payload,
         is_error=True,
     )
@@ -396,7 +396,7 @@ def _error_result(error: dict[str, Any]) -> CallToolResult:
 def _ok_result(payload: Any) -> CallToolResult:
     wrapped = payload if isinstance(payload, dict) else {"results": payload}
     return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(wrapped))],
+        content=[TextContent(type="text", text=json.dumps(wrapped, ensure_ascii=False))],
         structured_content=wrapped,
     )
 
