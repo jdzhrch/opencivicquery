@@ -1,6 +1,6 @@
 # OpenCivicQuery
 
-OpenCivicQuery is an MCP server that lets reporters ask questions of government open data in plain language, from Claude, ChatGPT, or any other MCP client. It reaches every portal on the Socrata platform: cities, counties, states, and federal agencies. It also places any U.S. street address in census geography through the Census Bureau's Census Geocoder.
+OpenCivicQuery is an MCP server that lets reporters ask questions of government open data in plain language, from Claude, ChatGPT, or any other MCP client. It reaches every portal on the Socrata platform: cities, counties, states, and federal agencies. It also places any U.S. street address in census geography through the Census Bureau's Census Geocoder, and it searches the public records requests that San Francisco departments publish, with the documents they released.
 
 Status: early development. The interface may change.
 
@@ -146,6 +146,15 @@ uv run python scripts/build_sfgov_extension.py --validate --smoke
 The file lands in `dist/` as `opencivicquery-sfgov.mcpb`. `--validate` checks the manifest with the official MCPB tool and needs Node.js; `--smoke` unpacks the file, starts its server, and lists its tools. Each version is published as a release tagged `sfgov-desktop-v<version>`, with the file attached under exactly that name, and that release must be the repository's Latest release: answers from the public instance's daily copy link to `releases/latest/download/opencivicquery-sfgov.mcpb`. Publish any other release with `--latest=false`, and publish the extension's release before deploying a server that links to it.
 
 Every tool except `pin_snapshot` declares itself read-only, so clients such as Claude's Cowork can run it without asking each time. A lookup still saves an evidence snapshot: on the hosted server, temporary snapshots are deleted after 90 days, while the extension keeps them under `~/.opencivicquery/snapshots` until you delete them.
+
+## San Francisco public records requests
+
+Many San Francisco departments take public records requests on one [NextRequest portal](https://sanfrancisco.nextrequest.com/requests) and publish the requests, their history, and the documents they release. Two tools read it, so a reporter can find a record that someone already obtained before filing a new request.
+
+- `search_records_requests` lists published requests, newest request date first, at most 100 a call, by words in the request text (every word must appear, with no operators), department, request date, and open or closed. Department words match every portal department whose name holds them, so `Public Health` covers each of the department's divisions, and the answer names them.
+- `get_records_request` reads one request: its full text, department, status, the documents the portal lists as released with a link to each document's page, and its public history, including the department's reason for closing it.
+
+The server reads the JSON interface behind the portal's own pages on one host, `sanfrancisco.nextrequest.com`, needs no key, and identifies itself as OpenCivicQuery. It returns links to request and document pages without requesting them, and it does not open or copy the documents. This project found no public documentation for the interface, so every caveat comes from a live check on 2026-11-28. The portal lists only requests a department filed there and published: the Police Department and the Sheriff's Office run their own portals, and some departments take requests by email. Requests and documents carry retention dates on the portal, so older ones can disappear; each listed document shows its date. A closed request with no documents can mean a denial, no records, records sent only to the requester, or an answer sent another way, and answers say so. Rows leave out the portal's requester and staff contact fields, replace email addresses and phone numbers in request and history text with a marker, and keep only the date from a history event's byline. Names and street addresses that a requester wrote into the request stay as the portal publishes them, and every answer tells the assistant not to repeat them.
 
 ## Federal court opinions
 

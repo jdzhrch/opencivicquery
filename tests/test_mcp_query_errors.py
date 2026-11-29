@@ -19,6 +19,7 @@ from opencivicquery.models import QueryResponse
 from opencivicquery.snapshots import FileSnapshotStore, SnapshotError
 from opencivicquery.sources.census_geocoder import CensusGeocoder
 from opencivicquery.sources.legistar import Legistar
+from opencivicquery.sources.nextrequest import RecordsRequests
 from opencivicquery.sources.openstates import OpenStates
 from opencivicquery.sources.sec_edgar import SecEdgar
 from opencivicquery.sources.sfgov import SfGov
@@ -1809,3 +1810,88 @@ async def test_california_bill_tools_return_evidence_without_the_key_over_mcp(
     assert events[2]["status"] == "error"
     # One session list for both lookups, then the search and the bill.
     assert len(requests) == 3
+
+
+@pytest.mark.asyncio
+async def test_records_request_tools_return_evidence_over_mcp(
+    monkeypatch: pytest.MonkeyPatch,
+    write_deployment: Callable[..., Path],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    portal_requests: list[httpx.Request] = []
+    detail = {
+        "pretty_id": "22-5613",
+        "request_text": "<p>Sidewalk inspection emails.</p>",
+        "request_state": "Closed",
+        "request_date": "September 29, 2022",
+        "department_names": "Public Health: Other",
+    }
+
+    def portal(request: httpx.Request) -> httpx.Response:
+        portal_requests.append(request)
+        path = request.url.path
+        if path == "/client/requests":
+            row = {
+                "id": "22-5613",
+                "request_date": "09/29/2022",
+                "request_state": "Closed",
+                "department_names": "Public Health: Other",
+                "request_text": "Sidewalk inspection emails.",
+            }
+            return httpx.Response(200, json={"total_count": 1, "requests": [row]})
+        if path == "/client/requests/22-5613":
+            return httpx.Response(200, json=detail)
+        if path == "/client/requests/22-5613/timeline":
+            return httpx.Response(200, json={"total_count": 0, "timeline": []})
+        if path == "/client/request_documents":
+            return httpx.Response(200, json={"total_documents_count": 0, "documents": []})
+        return httpx.Response(403, text="access denied")
+
+    portal_client = httpx.AsyncClient(transport=httpx.MockTransport(portal))
+    monkeypatch.setattr(
+        mcp_server, "RecordsRequests", lambda **kwargs: RecordsRequests(client=portal_client)
+    )
+    server, http_client, _, logger_name = build_test_server(monkeypatch, write_deployment, tmp_path)
+    caplog.set_level(logging.INFO, logger=logger_name)
+    try:
+        async with Client(server, mode="legacy") as client:
+            found = await client.call_tool(
+                "search_records_requests",
+                {"text": "sidewalk", "reporter_question": "Did anyone ask for these emails?"},
+            )
+            opened = await client.call_tool(
+                "get_records_request",
+                {"request_id": "22-5613", "reporter_question": "What was released?"},
+            )
+            refused = await client.call_tool(
+                "get_records_request",
+                {"request_id": "../22-561", "reporter_question": "What was released?"},
+            )
+    finally:
+        await http_client.aclose()
+        await portal_client.aclose()
+
+    for result in (found, opened):
+        assert result.is_error is False
+        payload = result.structured_content
+        QueryResponse.model_validate(payload)
+        assert payload["domain"] == "sanfrancisco.nextrequest.com"
+        assert payload["presentation_rules"]
+    assert found.structured_content["completeness"] == "complete"
+    assert opened.structured_content["rows"][0]["document_count"] == 0
+    assert any(
+        rule.startswith("NO DOCUMENTS LISTED")
+        for rule in opened.structured_content["presentation_rules"]
+    )
+    assert refused.is_error is True
+    assert refused.structured_content["error"]["argument"] == "request_id"
+    events = audit_events(caplog, logger_name)
+    assert [event["action"] for event in events] == [
+        "search_records_requests",
+        "get_records_request",
+        "get_records_request",
+    ]
+    assert events[2]["status"] == "error"
+    # The refused number never reached the portal.
+    assert len(portal_requests) == 4

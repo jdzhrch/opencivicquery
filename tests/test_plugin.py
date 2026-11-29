@@ -131,6 +131,8 @@ def test_skill_mentions_only_tools_the_server_offers() -> None:
         "search_court_opinions",
         "search_nonprofits",
         "get_nonprofit_filings",
+        "search_records_requests",
+        "get_records_request",
         "find_sfgov_news",
         "find_sfgov_meetings",
         "search_sfgov",

@@ -39,6 +39,11 @@ from opencivicquery.sources.govinfo import MAX_TEXT_LENGTH as OPINIONS_MAX_TEXT
 from opencivicquery.sources.legistar import LEGISTAR_HOST, Legistar
 from opencivicquery.sources.legistar import MAX_LIMIT as LEGISTAR_MAX_LIMIT
 from opencivicquery.sources.legistar import MAX_TEXT_LENGTH as LEGISTAR_MAX_TEXT
+from opencivicquery.sources.nextrequest import DEFAULT_LIMIT as REQUESTS_DEFAULT_LIMIT
+from opencivicquery.sources.nextrequest import MAX_DEPARTMENT_LENGTH as REQUESTS_MAX_DEPARTMENT
+from opencivicquery.sources.nextrequest import MAX_LIMIT as REQUESTS_MAX_LIMIT
+from opencivicquery.sources.nextrequest import MAX_TEXT_LENGTH as REQUESTS_MAX_TEXT
+from opencivicquery.sources.nextrequest import NEXTREQUEST_HOST, RecordsRequests
 from opencivicquery.sources.nonprofits import MAX_NAME_LENGTH as NONPROFIT_MAX_NAME
 from opencivicquery.sources.nonprofits import NONPROFITS_HOST, NonprofitExplorer
 from opencivicquery.sources.openstates import MAX_SPONSOR_LENGTH as STATE_MAX_SPONSOR
@@ -82,6 +87,8 @@ SERVER_INTRODUCTION = (
     "states, and federal agencies. It can also find which public records exist on a topic.\n"
     "- San Francisco's city website: what an agency or commission announced, meeting pages "
     "with their documents, and the text of a page.\n"
+    "- San Francisco public records requests that others already filed on the city's request "
+    "portal, and the documents released to them.\n"
     "- California bills: authors, actions, and how legislators voted.\n"
     "- Federal records: court opinions, contracts and grants, SEC filings, nonprofits' IRS tax "
     "filings, Census estimates for an area, and which county, tract, or district an address "
@@ -117,7 +124,9 @@ SERVER_GUIDE = (
     "find_sfgov_news, find_sfgov_meetings, and search_sfgov; get_sfgov_page returns the "
     "text of one news or meeting page. For California state bills, their authors, actions, "
     "and how each legislator voted, call search_california_bills and get_california_bill. "
-    "These tools follow the same evidence rules."
+    "Before you tell a reporter to file a San Francisco public records request, call "
+    "search_records_requests to see whether someone already asked for the record, and "
+    "get_records_request for what was released. These tools follow the same evidence rules."
 )
 
 SERVER_RULES = (
@@ -160,6 +169,7 @@ class AppState:
     govinfo: GovInfo | None = None
     census: CensusData | None = None
     nonprofits: NonprofitExplorer | None = None
+    records_requests: RecordsRequests | None = None
     sfgov: SfGov | None = None
     openstates: OpenStates | None = None
     """Record sources that answer through OpenCivicQueryService.lookup. The lifespan
@@ -501,6 +511,8 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             stack.push_async_callback(state.census.close)
             state.nonprofits = NonprofitExplorer()
             stack.push_async_callback(state.nonprofits.close)
+            state.records_requests = RecordsRequests()
+            stack.push_async_callback(state.records_requests.close)
             state.openstates = OpenStates(api_key=_secret(settings.openstates_api_key))
             stack.push_async_callback(state.openstates.close)
             # The daily copy sits beside the snapshots. Without one, the tools answer live only.
@@ -1190,6 +1202,119 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             arguments=arguments,
             host=NONPROFITS_HOST,
             prepare=lambda state_: nonprofits(state_).get_filings(**arguments),
+        )
+
+    def records_requests(state: AppState) -> RecordsRequests:
+        if state.records_requests is None:
+            raise RuntimeError("The records request portal source was not built")
+        return state.records_requests
+
+    @tool(
+        name="search_records_requests",
+        description=(
+            "Search the public records requests that people filed and San Francisco departments "
+            "published on the city's request portal, newest request first, at most 100 per "
+            "call: by words in the request, department, request date, and open or closed. "
+            "Use it before telling a reporter to file a request, to find whether someone "
+            "already asked for the record. The Police Department and the Sheriff's Office use "
+            "their own portals and are not here. Open a request with get_records_request for "
+            "its released documents. Same response shape and rules as query_dataset."
+        ),
+    )
+    async def search_records_requests(
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        text: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Optional words to find in the request text, such as body camera footage. "
+                    "Every word must appear. Quotes, minus signs, and OR are not operators."
+                ),
+                min_length=1,
+                max_length=REQUESTS_MAX_TEXT,
+            ),
+        ] = None,
+        department: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Optional words from a department's name on the portal, such as Public "
+                    "Works. Every department whose name holds all the words is included."
+                ),
+                min_length=1,
+                max_length=REQUESTS_MAX_DEPARTMENT,
+            ),
+        ] = None,
+        requested_from: Annotated[
+            str | None,
+            Field(
+                description="Optional earliest request date, as YYYY-MM-DD.",
+                min_length=10,
+                max_length=10,
+            ),
+        ] = None,
+        requested_to: Annotated[
+            str | None,
+            Field(
+                description="Optional latest request date, as YYYY-MM-DD.",
+                min_length=10,
+                max_length=10,
+            ),
+        ] = None,
+        status: Annotated[
+            Literal["any", "open", "closed"],
+            Field(description="Request status on the portal: any, open, or closed."),
+        ] = "any",
+        limit: Annotated[int, Field(ge=1, le=REQUESTS_MAX_LIMIT)] = REQUESTS_DEFAULT_LIMIT,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {
+            "text": text,
+            "department": department,
+            "requested_from": requested_from,
+            "requested_to": requested_to,
+            "status": status,
+            "limit": limit,
+        }
+        return await run_lookup(
+            ctx,
+            action="search_records_requests",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=NEXTREQUEST_HOST,
+            prepare=lambda state_: records_requests(state_).search_requests(**arguments),
+        )
+
+    @tool(
+        name="get_records_request",
+        description=(
+            "Read one public records request on San Francisco's request portal: its full "
+            "text, department, status, the documents the portal lists as released with a "
+            "link to each, and its public history, including why it was closed. Give the "
+            "request number from search_records_requests, such as 22-5613. The tool does not "
+            "open the documents. Same response shape and rules as query_dataset."
+        ),
+    )
+    async def get_records_request(
+        request_id: Annotated[
+            str,
+            Field(
+                description="The portal's request number, such as 22-5613.",
+                min_length=4,
+                max_length=9,
+            ),
+        ],
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {"request_id": request_id}
+        return await run_lookup(
+            ctx,
+            action="get_records_request",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=NEXTREQUEST_HOST,
+            prepare=lambda state_: records_requests(state_).get_request(**arguments),
         )
 
     def sfgov(state: AppState) -> SfGov:
