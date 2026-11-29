@@ -47,11 +47,20 @@ def test_the_manifest_runs_the_entry_file_with_uv_and_lists_the_sfgov_tools() ->
         "server.py",
     ]
     names = {tool["name"] for tool in manifest["tools"]}
-    assert names == sfgov_tool_names() | {"pin_snapshot", "get_snapshot"}
+    muckrock = {"search_muckrock_requests", "get_muckrock_request"}
+    assert names == sfgov_tool_names() | muckrock | {"pin_snapshot", "get_snapshot"}
+    assert server["mcp_config"]["env"] == {
+        "OPENCIVICQUERY_MUCKROCK_USERNAME": "${user_config.muckrock_username}",
+        "OPENCIVICQUERY_MUCKROCK_PASSWORD": "${user_config.muckrock_password}",
+    }
+    assert manifest["user_config"]["muckrock_password"]["sensitive"] is True
+    assert manifest["user_config"]["muckrock_username"]["required"] is False
     assert names == builder().EXPECTED_TOOLS
     entry = (EXTENSION / "server.py").read_text()
-    offered = re.search(r'"OPENCIVICQUERY_TOOLS"\] = \(?\s*"([^"]+)"', entry)
-    assert offered is not None and set(offered.group(1).split(",")) == names
+    offered = re.search(r'"OPENCIVICQUERY_TOOLS"\] = \(([^)]*)\)', entry)
+    assert offered is not None
+    joined = "".join(re.findall(r'"([^"]*)"', offered.group(1)))
+    assert set(joined.split(",")) == names
 
 
 def test_the_extension_deployment_loads() -> None:

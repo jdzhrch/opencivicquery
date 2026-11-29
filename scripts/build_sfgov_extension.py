@@ -33,6 +33,8 @@ EXPECTED_TOOLS = {
     "find_sfgov_meetings",
     "search_sfgov",
     "get_sfgov_page",
+    "search_muckrock_requests",
+    "get_muckrock_request",
     "pin_snapshot",
     "get_snapshot",
 }

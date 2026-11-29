@@ -39,6 +39,12 @@ from opencivicquery.sources.govinfo import MAX_TEXT_LENGTH as OPINIONS_MAX_TEXT
 from opencivicquery.sources.legistar import LEGISTAR_HOST, Legistar
 from opencivicquery.sources.legistar import MAX_LIMIT as LEGISTAR_MAX_LIMIT
 from opencivicquery.sources.legistar import MAX_TEXT_LENGTH as LEGISTAR_MAX_TEXT
+from opencivicquery.sources.muckrock import DEFAULT_LIMIT as MUCKROCK_DEFAULT_LIMIT
+from opencivicquery.sources.muckrock import MAX_LIMIT as MUCKROCK_MAX_LIMIT
+from opencivicquery.sources.muckrock import MAX_PLACE_LENGTH as MUCKROCK_MAX_PLACE
+from opencivicquery.sources.muckrock import MAX_REQUEST_ID as MUCKROCK_MAX_REQUEST_ID
+from opencivicquery.sources.muckrock import MAX_TEXT_LENGTH as MUCKROCK_MAX_TEXT
+from opencivicquery.sources.muckrock import MUCKROCK_HOST, MuckRock
 from opencivicquery.sources.nextrequest import DEFAULT_LIMIT as REQUESTS_DEFAULT_LIMIT
 from opencivicquery.sources.nextrequest import MAX_DEPARTMENT_LENGTH as REQUESTS_MAX_DEPARTMENT
 from opencivicquery.sources.nextrequest import MAX_LIMIT as REQUESTS_MAX_LIMIT
@@ -126,7 +132,9 @@ SERVER_GUIDE = (
     "and how each legislator voted, call search_california_bills and get_california_bill. "
     "Before you tell a reporter to file a San Francisco public records request, call "
     "search_records_requests to see whether someone already asked for the record, and "
-    "get_records_request for what was released. These tools follow the same evidence rules."
+    "get_records_request for what was released. Where search_muckrock_requests and "
+    "get_muckrock_request are offered, check MuckRock the same way. These tools follow the "
+    "same evidence rules."
 )
 
 SERVER_RULES = (
@@ -170,6 +178,7 @@ class AppState:
     census: CensusData | None = None
     nonprofits: NonprofitExplorer | None = None
     records_requests: RecordsRequests | None = None
+    muckrock: MuckRock | None = None
     sfgov: SfGov | None = None
     openstates: OpenStates | None = None
     """Record sources that answer through OpenCivicQueryService.lookup. The lifespan
@@ -513,6 +522,11 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             stack.push_async_callback(state.nonprofits.close)
             state.records_requests = RecordsRequests()
             stack.push_async_callback(state.records_requests.close)
+            state.muckrock = MuckRock(
+                username=settings.muckrock_username,
+                password=_secret(settings.muckrock_password),
+            )
+            stack.push_async_callback(state.muckrock.close)
             state.openstates = OpenStates(api_key=_secret(settings.openstates_api_key))
             stack.push_async_callback(state.openstates.close)
             # The daily copy sits beside the snapshots. Without one, the tools answer live only.
@@ -545,7 +559,9 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     )
     offered: list[str] = []
 
-    def tool(*, name: str, description: str, read_only: bool = True) -> Callable[[Any], Any]:
+    def tool(
+        *, name: str, description: str, read_only: bool = True, opt_in: bool = False
+    ) -> Callable[[Any], Any]:
         """Register a tool, or skip it when settings.tools names others.
 
         Every tool but pin_snapshot only reads records. The evidence snapshot a lookup saves is
@@ -554,9 +570,13 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         itself read-only, so the declaration is what lets a lookup run without a prompt.
         pin_snapshot keeps a snapshot past its normal expiry at the caller's request, so it
         declares itself not read-only and stays behind the client's approval step.
+
+        An opt_in tool is offered only when settings.tools names it, never by default: the
+        MuckRock tools need each newsroom's own account, so only the Claude Desktop extension
+        offers them, and the hosted server, which offers every tool by default, does not.
         """
         offered.append(name)
-        if settings.tools and name not in settings.tools:
+        if (settings.tools or opt_in) and name not in settings.tools:
             return lambda function: function
         return server.tool(
             name=name,
@@ -1315,6 +1335,124 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             arguments=arguments,
             host=NEXTREQUEST_HOST,
             prepare=lambda state_: records_requests(state_).get_request(**arguments),
+        )
+
+    def muckrock(state: AppState) -> MuckRock:
+        if state.muckrock is None:
+            raise RuntimeError("The MuckRock source was not built")
+        return state.muckrock
+
+    @tool(
+        name="search_muckrock_requests",
+        opt_in=True,
+        description=(
+            "Search the public records requests that people filed through MuckRock with the "
+            "agencies of one city or county, by words in the request title, MuckRock status, "
+            "and submission date. MuckRock lists the lowest request numbers first, roughly "
+            "oldest first, so set submitted_from to reach recent requests. Use it before "
+            "telling a reporter to file a request, to find whether someone already obtained "
+            "the record. Runs with the newsroom's own MuckRock account. Open a request with "
+            "get_muckrock_request for the agency's messages and files. Same response shape "
+            "and rules as query_dataset."
+        ),
+    )
+    async def search_muckrock_requests(
+        place: Annotated[
+            str,
+            Field(
+                description=(
+                    "The city or county as MuckRock names it, such as San Francisco. Every "
+                    "local jurisdiction in the state whose name starts with these words is "
+                    "searched, and the answer names them."
+                ),
+                min_length=1,
+                max_length=MUCKROCK_MAX_PLACE,
+            ),
+        ],
+        state: Annotated[
+            str,
+            Field(
+                description="The two-letter postal code of the state, such as CA.",
+                min_length=2,
+                max_length=2,
+            ),
+        ],
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        text: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Optional words that must all appear in the request title, such as police "
+                    "drones."
+                ),
+                min_length=1,
+                max_length=MUCKROCK_MAX_TEXT,
+            ),
+        ] = None,
+        status: Annotated[
+            Literal["any", "completed", "partial", "no_documents", "rejected"],
+            Field(description="MuckRock status of the request; any sends no filter."),
+        ] = "any",
+        submitted_from: Annotated[
+            str | None,
+            Field(
+                description="Optional earliest submission date, as YYYY-MM-DD.",
+                min_length=10,
+                max_length=10,
+            ),
+        ] = None,
+        submitted_to: Annotated[
+            str | None,
+            Field(
+                description="Optional latest submission date, as YYYY-MM-DD.",
+                min_length=10,
+                max_length=10,
+            ),
+        ] = None,
+        limit: Annotated[int, Field(ge=1, le=MUCKROCK_MAX_LIMIT)] = MUCKROCK_DEFAULT_LIMIT,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {
+            "place": place,
+            "state": state,
+            "text": text,
+            "status": status,
+            "submitted_from": submitted_from,
+            "submitted_to": submitted_to,
+            "limit": limit,
+        }
+        return await run_lookup(
+            ctx,
+            action="search_muckrock_requests",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=MUCKROCK_HOST,
+            prepare=lambda state_: muckrock(state_).search_requests(**arguments),
+        )
+
+    @tool(
+        name="get_muckrock_request",
+        opt_in=True,
+        description=(
+            "Read one public records request on MuckRock: its text, agency, status, the "
+            "messages exchanged with the agency, and the files the agency sent, with a link to "
+            "each. Give the request number from search_muckrock_requests, such as 1486. The "
+            "tool does not open the files. Same response shape and rules as query_dataset."
+        ),
+    )
+    async def get_muckrock_request(
+        request_id: Annotated[int, Field(ge=1, lt=MUCKROCK_MAX_REQUEST_ID)],
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {"request_id": request_id}
+        return await run_lookup(
+            ctx,
+            action="get_muckrock_request",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=MUCKROCK_HOST,
+            prepare=lambda state_: muckrock(state_).get_request(**arguments),
         )
 
     def sfgov(state: AppState) -> SfGov:

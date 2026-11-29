@@ -187,6 +187,27 @@ def test_a_tools_setting_offers_only_the_named_tools(
         create_server(open_settings(local_config_path, tmp_path, tools=("find_sfgov_new",)))
 
 
+def test_muckrock_tools_are_offered_only_when_named(
+    local_config_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    default = create_server(open_settings(local_config_path, tmp_path))
+    named = ("search_muckrock_requests", "get_muckrock_request", "pin_snapshot")
+    chosen = create_server(open_settings(local_config_path, tmp_path, tools=named))
+
+    offered = {tool.name for tool in default._tool_manager.list_tools()}
+    assert not offered & {"search_muckrock_requests", "get_muckrock_request"}
+    assert {tool.name for tool in chosen._tool_manager.list_tools()} == set(named)
+
+    monkeypatch.setenv("OPENCIVICQUERY_CONFIG_PATH", str(local_config_path))
+    monkeypatch.setenv("OPENCIVICQUERY_MUCKROCK_USERNAME", "${user_config.muckrock_username}")
+    monkeypatch.setenv("OPENCIVICQUERY_MUCKROCK_PASSWORD", "  ")
+    settings = RuntimeSettings.from_environment()
+    assert settings.muckrock_username is None
+    assert settings.muckrock_password is None
+
+
 def test_the_tools_setting_comes_from_the_environment(
     monkeypatch: pytest.MonkeyPatch, local_config_path: Path
 ) -> None:

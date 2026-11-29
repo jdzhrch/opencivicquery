@@ -19,6 +19,7 @@ from opencivicquery.models import QueryResponse
 from opencivicquery.snapshots import FileSnapshotStore, SnapshotError
 from opencivicquery.sources.census_geocoder import CensusGeocoder
 from opencivicquery.sources.legistar import Legistar
+from opencivicquery.sources.muckrock import MuckRock
 from opencivicquery.sources.nextrequest import RecordsRequests
 from opencivicquery.sources.openstates import OpenStates
 from opencivicquery.sources.sec_edgar import SecEdgar
@@ -1895,3 +1896,81 @@ async def test_records_request_tools_return_evidence_over_mcp(
     assert events[2]["status"] == "error"
     # The refused number never reached the portal.
     assert len(portal_requests) == 4
+
+
+@pytest.mark.asyncio
+async def test_muckrock_tools_keep_the_account_out_of_answers_logs_and_snapshots(
+    monkeypatch: pytest.MonkeyPatch,
+    write_deployment: Callable[..., Path],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    password = "test-muckrock-password-8901"
+    token = "test-muckrock-token-2345"
+    sent: list[httpx.Request] = []
+
+    def muckrock_api(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        path = request.url.path
+        if request.url.host == "accounts.muckrock.com":
+            return httpx.Response(200, json={"access": token})
+        if path == "/api_v2/requests/1486/":
+            detail = {
+                "id": 1486,
+                "title": "Drone Documents",
+                "slug": "drone-documents",
+                "status": "no_docs",
+                "agency": 5,
+                "datetime_submitted": "2013-01-10T10:00:00Z",
+                "requested_docs": "Drone records.",
+            }
+            return httpx.Response(200, json=detail)
+        if path == "/api_v2/agencies/5/":
+            return httpx.Response(200, json={"id": 5, "name": "Police", "jurisdiction": 141})
+        if path == "/api_v2/jurisdictions/141/":
+            return httpx.Response(200, json={"id": 141, "name": "San Francisco", "slug": "sf"})
+        if path == "/api_v2/communications/":
+            return httpx.Response(200, json={"next": None, "results": []})
+        return httpx.Response(404, json={"detail": "Not found."})
+
+    api_client = httpx.AsyncClient(transport=httpx.MockTransport(muckrock_api))
+    monkeypatch.setattr(
+        mcp_server, "MuckRock", lambda **kwargs: MuckRock(client=api_client, **kwargs)
+    )
+    server, http_client, _, logger_name = build_test_server(
+        monkeypatch,
+        write_deployment,
+        tmp_path,
+        settings_overrides={
+            "tools": ("search_muckrock_requests", "get_muckrock_request"),
+            "muckrock_username": "newsroom",
+            "muckrock_password": password,
+        },
+    )
+    caplog.set_level(logging.DEBUG)
+    try:
+        async with Client(server, mode="legacy") as client:
+            opened = await client.call_tool(
+                "get_muckrock_request",
+                {"request_id": 1486, "reporter_question": "Did anyone get drone records?"},
+            )
+    finally:
+        await http_client.aclose()
+        await api_client.aclose()
+
+    assert opened.is_error is False
+    payload = opened.structured_content
+    QueryResponse.model_validate(payload)
+    assert payload["domain"] == "www.muckrock.com"
+    assert (
+        payload["rows"][0]["request_url"]
+        == "https://www.muckrock.com/foi/sf-141/drone-documents-1486/"
+    )
+    assert any(rule.startswith("NO FILES LISTED") for rule in payload["presentation_rules"])
+    text = json.dumps(payload) + caplog.text
+    text += "".join(path.read_text() for path in (tmp_path / "snapshots").rglob("*.json"))
+    assert password not in text and token not in text
+    assert {request.url.host for request in sent} == {"accounts.muckrock.com", "www.muckrock.com"}
+    assert all(password not in str(request.url) for request in sent)
+    events = audit_events(caplog, logger_name)
+    assert [event["action"] for event in events] == ["get_muckrock_request"]

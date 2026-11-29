@@ -133,6 +133,17 @@ To install it:
 2. Double-click the file, or drag it into the Claude Desktop window. You can also open Settings, Extensions, Advanced settings, Install Extension, and choose the file.
 3. Click Install, then ask a question about an SF.gov agency, such as "What did the Mayor's office announce last week?"
 
+### MuckRock in the extension
+
+Since version 0.2.0 the extension also runs two MuckRock tools. [MuckRock](https://www.muckrock.com/) files public records requests for its users and publishes each request, the messages with the agency, and the files the agency sent, so a reporter can find a record someone already obtained.
+
+- `search_muckrock_requests` lists requests filed with the agencies of one city or county by words in the request title (every word must appear; MuckRock searches titles only), MuckRock status, and submission date. It searches every local jurisdiction in the state whose MuckRock name starts with the place words; San Francisco has more than one. MuckRock lists the lowest request numbers first, roughly oldest first, and offers no other order, so a long result shows the earliest requests and says so; set a submission date to reach recent ones.
+- `get_muckrock_request` reads one request: its text, agency, status, the messages with the agency, oldest first, and the files the agency sent, each with a link to the file and to its DocumentCloud page.
+
+Reading the MuckRock API needs a MuckRock account, and each newsroom uses its own; a free account is enough. Enter the username and password in Claude Desktop under Settings, Extensions, OpenCivicQuery. Claude Desktop keeps the password in the system's secure storage and passes both to the extension when it starts. Without them the SF.gov tools work and the MuckRock tools say how to add an account. The hosted server never offers the MuckRock tools: they are offered only when the `OPENCIVICQUERY_TOOLS` setting names them, which the extension does.
+
+The tools sign in at `accounts.muckrock.com`, read the API on `www.muckrock.com` with an identifiable User-Agent, and return links to request pages and files without requesting them. MuckRock allows 15 API requests a minute per account, so the extension runs one MuckRock lookup at a time, a search names at most ten agencies it has not seen before, and one request lookup reads at most eight message file lists and says when it left some unread; after an HTTP 429 the extension sends MuckRock nothing for a minute and retries nothing. A request whose agency MuckRock does not show to ordinary accounts keeps its agency unnamed and links MuckRock's short address for the request. MuckRock reports no total for a search, so a long result is marked partial. Answers replace email addresses and phone numbers in request and message text with a marker and leave out user ids.
+
 The extension is not packed into the Claude plugin. On 2026-11-27 Claude Code 2.1.332 loaded only `python`, `node`, and `binary` bundles from a plugin, so a plugin copy would need uv installed on each computer, and chat on the web, in the desktop app, and on mobile does not load a plugin's local servers. The plugin's skill tells the assistant to prefer the extension's live tools whenever they are present.
 
 A Claude Team or Enterprise owner can offer it to every member: open Organization settings, Connectors, and the Desktop tab; click Add custom extension and choose the file; then open its menu under Custom team extensions and choose Add to team. Members then install it with one click. For a new version, raise the version in `extensions/sfgov-desktop/manifest.json`, rebuild, and use Upload new version from the same menu.
@@ -280,7 +291,8 @@ Environment variables:
 | `OPENCIVICQUERY_LEGISTAR_TOKEN_<CLIENT>` | | Legistar token for one jurisdiction that requires one, such as `OPENCIVICQUERY_LEGISTAR_TOKEN_NYC`. Underscores in the client name stand for hyphens. |
 | `OPENCIVICQUERY_GOVINFO_API_KEY` | | Free api.data.gov key for GovInfo. Without it, the court opinions tool refuses to run. |
 | `OPENCIVICQUERY_OPENSTATES_API_KEY` | | Free Open States key. Without it, the California bill tools refuse to run. |
-| `OPENCIVICQUERY_TOOLS` | | Comma-separated tool names. When set, the server offers only these tools. The Claude Desktop extension uses it. |
+| `OPENCIVICQUERY_MUCKROCK_USERNAME`, `OPENCIVICQUERY_MUCKROCK_PASSWORD` | | A newsroom's own MuckRock account, which the Claude Desktop extension passes from its settings. Without them, the MuckRock tools say how to add one. |
+| `OPENCIVICQUERY_TOOLS` | | Comma-separated tool names. When set, the server offers only these tools. The Claude Desktop extension uses it. The MuckRock tools are offered only when this setting names them, never by default. |
 
 Login is off by default. A newsroom that wants per-reporter attribution can turn on Google sign-in; see `deployments/newsroom-with-login.example.yaml` and the OAuth variables in `.env.example`. A deployment file with an `access` section refuses to start while login is off, so a forgotten setting never opens a private instance to everyone.
 

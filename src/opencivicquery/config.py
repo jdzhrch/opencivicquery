@@ -23,6 +23,13 @@ LEGISTAR_TOKEN_PREFIX = "OPENCIVICQUERY_LEGISTAR_TOKEN_"
 """One variable per jurisdiction: OPENCIVICQUERY_LEGISTAR_TOKEN_NYC holds the nyc token."""
 
 
+def _filled(value: str | None) -> str | None:
+    """A setting's value, or None when it is empty or an unfilled extension placeholder."""
+    if value is None or not value.strip() or value.strip().startswith("${"):
+        return None
+    return value
+
+
 class RuntimeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -50,6 +57,10 @@ class RuntimeSettings(BaseModel):
     govinfo_api_key: SecretStr | None = None
     openstates_api_key: SecretStr | None = None
     """Open States API key. Without it, the California bill tools refuse to run."""
+    muckrock_username: str | None = Field(default=None, repr=False)
+    muckrock_password: SecretStr | None = None
+    """A newsroom's own MuckRock account, set in the Claude Desktop extension's settings.
+    The MuckRock tools are offered only where settings.tools names them."""
     tools: tuple[str, ...] = ()
     """Offer only these tools. Empty offers every tool. The Claude Desktop extension uses it
     to offer the SF.gov tools alone."""
@@ -91,6 +102,8 @@ class RuntimeSettings(BaseModel):
             census_api_key=os.getenv("OPENCIVICQUERY_CENSUS_API_KEY") or None,
             govinfo_api_key=os.getenv("OPENCIVICQUERY_GOVINFO_API_KEY") or None,
             openstates_api_key=os.getenv("OPENCIVICQUERY_OPENSTATES_API_KEY") or None,
+            muckrock_username=_filled(os.getenv("OPENCIVICQUERY_MUCKROCK_USERNAME")),
+            muckrock_password=_filled(os.getenv("OPENCIVICQUERY_MUCKROCK_PASSWORD")),
             tools=csv("OPENCIVICQUERY_TOOLS"),
             legistar_tokens={
                 name.removeprefix(LEGISTAR_TOKEN_PREFIX).lower().replace("_", "-"): value

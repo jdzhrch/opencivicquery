@@ -1,10 +1,10 @@
 {
   "manifest_version": "0.4",
   "name": "opencivicquery-sfgov",
-  "display_name": "OpenCivicQuery: SF.gov",
-  "version": "0.1.1",
-  "description": "Live answers from San Francisco's city website, SF.gov: agency news, meeting pages with the files attached to them, such as minutes, page and document titles, and the text of a news or meeting page, each with evidence a reporter can cite.",
-  "long_description": "OpenCivicQuery's SF.gov tools, run on your own computer. They read the content interface behind www.sf.gov directly, so answers are live and cover every agency on the site.\n\n- **find_sfgov_news** lists an agency's news pages in a date range.\n- **find_sfgov_meetings** lists a board's or commission's meeting pages in a date range, with the files attached to each page, such as minutes, and video links.\n- **search_sfgov** finds pages by words in the title, or files in SF.gov's document library.\n- **get_sfgov_page** returns the text of one news or meeting page.\n\nEvery answer carries warnings, presentation rules, and an evidence snapshot saved on this computer under ~/.opencivicquery/snapshots; pin_snapshot and get_snapshot keep and read them.",
+  "display_name": "OpenCivicQuery: SF.gov and MuckRock",
+  "version": "0.2.0",
+  "description": "Live answers from San Francisco's city website, SF.gov, and public records requests that others filed through MuckRock, each with evidence a reporter can cite.",
+  "long_description": "OpenCivicQuery's local tools, run on your own computer.\n\nSF.gov tools read the content interface behind www.sf.gov directly, so answers are live and cover every agency on the site.\n\n- **find_sfgov_news** lists an agency's news pages in a date range.\n- **find_sfgov_meetings** lists a board's or commission's meeting pages in a date range, with the files attached to each page, such as minutes, and video links.\n- **search_sfgov** finds pages by words in the title, or files in SF.gov's document library.\n- **get_sfgov_page** returns the text of one news or meeting page.\n\nMuckRock tools use your newsroom's own MuckRock account, which you enter in this extension's settings. A free account is enough.\n\n- **search_muckrock_requests** finds requests others filed with a city's or county's agencies.\n- **get_muckrock_request** reads one request: the messages with the agency and the files it sent.\n\nEvery answer carries warnings, presentation rules, and an evidence snapshot saved on this computer under ~/.opencivicquery/snapshots; pin_snapshot and get_snapshot keep and read them.",
   "author": {
     "name": "Rongcheng Zhang",
     "url": "https://github.com/jdzhrch"
@@ -27,7 +27,26 @@
         "--directory",
         "${__dirname}",
         "server.py"
-      ]
+      ],
+      "env": {
+        "OPENCIVICQUERY_MUCKROCK_USERNAME": "${user_config.muckrock_username}",
+        "OPENCIVICQUERY_MUCKROCK_PASSWORD": "${user_config.muckrock_password}"
+      }
+    }
+  },
+  "user_config": {
+    "muckrock_username": {
+      "type": "string",
+      "title": "MuckRock username",
+      "description": "Your newsroom's MuckRock username, for the MuckRock tools. Leave empty to use the SF.gov tools only.",
+      "required": false
+    },
+    "muckrock_password": {
+      "type": "string",
+      "title": "MuckRock password",
+      "description": "The password of that MuckRock account. Claude Desktop keeps it in your system's secure storage.",
+      "required": false,
+      "sensitive": true
     }
   },
   "tools": [
@@ -46,6 +65,14 @@
     {
       "name": "get_sfgov_page",
       "description": "Return the text of one SF.gov news or meeting page."
+    },
+    {
+      "name": "search_muckrock_requests",
+      "description": "Find public records requests others filed through MuckRock with a city's or county's agencies."
+    },
+    {
+      "name": "get_muckrock_request",
+      "description": "Read one MuckRock request: its messages with the agency and the files the agency sent."
     },
     {
       "name": "pin_snapshot",
@@ -70,7 +97,8 @@
     "sf.gov",
     "journalism",
     "public records",
-    "meetings"
+    "meetings",
+    "muckrock"
   ],
   "license": "MIT"
 }
