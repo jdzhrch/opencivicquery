@@ -1,0 +1,175 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Report xmlns="ElectionSummaryReportRPT" Name="ElectionSummaryReportRPT">
+  <Title>
+    <Report Name="Title" Textbox11="Election Summary Report" Textbox3="Closed Primary" Textbox2="San Francisco" Textbox9="2024-03-05T00:00:00" Textbox12="" Textbox8="City and County of San Francisco&#10;March 5, 2024, Presidential Primary Election&#10;Final Summary Report" />
+  </Title>
+  <RegistrationAndTurnout>
+    <Report Name="RegistrationAndTurnout">
+      <Tablix10>
+        <Textbox189 />
+        <electorGroupId2_Collection>
+          <electorGroupId2 electorGroupId2="Democratic" ballots2="333581" ballots3="166816" Textbox32="320419" Textbox6="0.520618315393282">
+            <Details1_Collection>
+              <Details1 countingGroup1="Election Day" ballots1="37615" Textbox171="18822" Textbox173="0.0587418349099148" />
+              <Details1 countingGroup1="Vote by Mail" ballots1="295966" Textbox171="147994" Textbox173="0.461876480483367" />
+            </Details1_Collection>
+          </electorGroupId2>
+          <electorGroupId2 electorGroupId2="Total" ballots2="467063" ballots3="233465" Textbox32="500856" Textbox6="0.466131982046736">
+            <Details1_Collection>
+              <Details1 countingGroup1="Election Day" ballots1="55810" Textbox171="27929" Textbox173="0.055762534540866" />
+              <Details1 countingGroup1="Vote by Mail" ballots1="411253" Textbox171="205536" Textbox173="0.41036944750587" />
+            </Details1_Collection>
+          </electorGroupId2>
+        </electorGroupId2_Collection>
+      </Tablix10>
+    </Report>
+  </RegistrationAndTurnout>
+  <tabBatchIdList>
+    <TabBatchGroup_Collection>
+      <TabBatchGroup contestId="">
+        <ElectionSummarySubReport>
+          <Report Name="ElectionSummarySubReportRPT">
+            <Tablix2>
+              <Details_Collection>
+                <Details reported="Precincts Reported: 514 of 514 (1)" />
+              </Details_Collection>
+            </Tablix2>
+            <Tablix22>
+              <DetailsTab_Collection>
+                <DetailsTab reportedTab="Tabulator Reported: 1031 of 1031 (1)" />
+              </DetailsTab_Collection>
+            </Tablix22>
+            <Tablix3>
+              <Details2_Collection>
+                <Details2 reported3="Voters Cast: 233465 of 500856 (0.466131982046736)" />
+              </Details2_Collection>
+            </Tablix3>
+            <Tablix4>
+              <Details3_Collection>
+                <Details3 reported4="Cards Cast: 467063" />
+              </Details3_Collection>
+            </Tablix4>
+            <contestList>
+              <ContestIdGroup_Collection>
+                <ContestIdGroup contestId="UNITED STATES REPRESENTATIVE, DISTRICT 2   ">
+                  <ContestStatistics>
+                    <Report Name="ContestStatisticsRPT">
+                      <Tablix2>
+                        <Details_Collection>
+                          <Details Textbox2="Precincts Reported: 1 of 1 1" />
+                        </Details_Collection>
+                      </Tablix2>
+                    </Report>
+                  </ContestStatistics>
+                  <CandidateResults>
+                    <Report Name="CandidateResultsRPT">
+                      <Tablix1>
+                        <chGroup_Collection>
+                          <chGroup>
+                            <candidateNameTextBox4 candidateNameTextBox4="TIEF GIBBS ">
+                              <Textbox13 vot8="0" Textbox17="N/A" />
+                            </candidateNameTextBox4>
+                          </chGroup>
+                          <chGroup>
+                            <candidateNameTextBox4 candidateNameTextBox4="JARED HUFFMAN ">
+                              <Textbox13 vot8="0" Textbox17="N/A" />
+                            </candidateNameTextBox4>
+                          </chGroup>
+                          <chGroup>
+                            <candidateNameTextBox4 candidateNameTextBox4="CHRIS COULOMBE ">
+                              <Textbox13 vot8="0" Textbox17="N/A" />
+                            </candidateNameTextBox4>
+                          </chGroup>
+                          <chGroup>
+                            <candidateNameTextBox4 candidateNameTextBox4="JASON BRISENDINE ">
+                              <Textbox13 vot8="0" Textbox17="N/A" />
+                            </candidateNameTextBox4>
+                          </chGroup>
+                          <chGroup>
+                            <candidateNameTextBox4 candidateNameTextBox4="JOLIAN &quot;JO&quot; KANGAS ">
+                              <Textbox13 vot8="0" Textbox17="N/A" />
+                            </candidateNameTextBox4>
+                          </chGroup>
+                          <chGroup>
+                            <candidateNameTextBox4 candidateNameTextBox4="Write-in ">
+                              <Textbox13 vot8="0" Textbox17="N/A" />
+                            </candidateNameTextBox4>
+                          </chGroup>
+                        </chGroup_Collection>
+                        <Textbox5>
+                          <Textbox2 Textbox2="" />
+                          <cgGroup_Collection>
+                            <cgGroup countingGroupName="Election Day" votesDivider_cg="0" />
+                            <cgGroup countingGroupName="Vote by Mail" votesDivider_cg="0" />
+                          </cgGroup_Collection>
+                          <Textbox13 votes3="0" />
+                        </Textbox5>
+                      </Tablix1>
+                      <Tablix2>
+                        <writeinGroup2_Collection />
+                        <Textbox4>
+                          <cgGroup2_Collection>
+                            <cgGroup2 cgName="Election Day" remainingUnqualified_cg="0" />
+                            <cgGroup2 cgName="Vote by Mail" remainingUnqualified_cg="0" />
+                          </cgGroup2_Collection>
+                          <Textbox1 remainingUnresolved1="0" />
+                        </Textbox4>
+                      </Tablix2>
+                    </Report>
+                  </CandidateResults>
+                </ContestIdGroup>
+                <ContestIdGroup contestId="Proposition 1   ">
+                  <ContestStatistics>
+                    <Report Name="ContestStatisticsRPT">
+                      <Tablix2>
+                        <Details_Collection>
+                          <Details Textbox2="Precincts Reported: 514 of 514 1" />
+                        </Details_Collection>
+                      </Tablix2>
+                    </Report>
+                  </ContestStatistics>
+                  <CandidateResults>
+                    <Report Name="CandidateResultsRPT">
+                      <Tablix1>
+                        <chGroup_Collection>
+                          <chGroup>
+                            <candidateNameTextBox4 candidateNameTextBox4="YES ">
+                              <Textbox13 vot8="160677" Textbox17="0.730645579348009" />
+                            </candidateNameTextBox4>
+                          </chGroup>
+                          <chGroup>
+                            <candidateNameTextBox4 candidateNameTextBox4="NO ">
+                              <Textbox13 vot8="59234" Textbox17="0.269354420651991" />
+                            </candidateNameTextBox4>
+                          </chGroup>
+                        </chGroup_Collection>
+                        <Textbox5>
+                          <Textbox2 Textbox2="" />
+                          <cgGroup_Collection>
+                            <cgGroup countingGroupName="Election Day" votesDivider_cg="26239" />
+                            <cgGroup countingGroupName="Vote by Mail" votesDivider_cg="193672" />
+                          </cgGroup_Collection>
+                          <Textbox13 votes3="219911" />
+                        </Textbox5>
+                      </Tablix1>
+                      <Tablix2>
+                        <writeinGroup2_Collection />
+                        <Textbox4>
+                          <cgGroup2_Collection>
+                            <cgGroup2 cgName="Election Day" remainingUnqualified_cg="0" />
+                            <cgGroup2 cgName="Vote by Mail" remainingUnqualified_cg="0" />
+                          </cgGroup2_Collection>
+                          <Textbox1 remainingUnresolved1="0" />
+                        </Textbox4>
+                      </Tablix2>
+                    </Report>
+                  </CandidateResults>
+                </ContestIdGroup>
+              </ContestIdGroup_Collection>
+            </contestList>
+          </Report>
+        </ElectionSummarySubReport>
+      </TabBatchGroup>
+    </TabBatchGroup_Collection>
+  </tabBatchIdList>
+</Report>

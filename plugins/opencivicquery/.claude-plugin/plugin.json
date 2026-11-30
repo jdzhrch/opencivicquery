@@ -1,7 +1,7 @@
 {
   "name": "opencivicquery",
   "displayName": "OpenCivicQuery",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "description": "Answers reporters' questions from government records, not news coverage: local meetings and votes, campaign finance and lobbying, city open data, San Francisco's city website and the public records requests it publishes, California bills, court records, and federal records, each with the counting rule and evidence an editor can check.",
   "author": {
     "name": "Rongcheng Zhang"

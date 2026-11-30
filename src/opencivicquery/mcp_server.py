@@ -30,6 +30,9 @@ from opencivicquery.models import QueryRequest
 from opencivicquery.service import OPEN_ACTOR, CallContext, OpenCivicQueryService
 from opencivicquery.snapshots import FileSnapshotStore, GcsSnapshotStore, SnapshotError
 from opencivicquery.sources.base import PreparedLookup, SourceError, SourceQueryError
+from opencivicquery.sources.boarddocs import BOARDDOCS_HOST, MEETING_ID_PATTERN, BoardDocs
+from opencivicquery.sources.boarddocs import DEFAULT_LIMIT as BOARD_DEFAULT_LIMIT
+from opencivicquery.sources.boarddocs import MAX_LIMIT as BOARD_MAX_LIMIT
 from opencivicquery.sources.census_data import CENSUS_DATA_HOST, MAX_VARIABLES, CensusData
 from opencivicquery.sources.census_geocoder import MAX_ADDRESS_LENGTH, CensusGeocoder
 from opencivicquery.sources.govinfo import DEFAULT_LIMIT as OPINIONS_DEFAULT_LIMIT
@@ -55,15 +58,23 @@ from opencivicquery.sources.nonprofits import NONPROFITS_HOST, NonprofitExplorer
 from opencivicquery.sources.openstates import MAX_SPONSOR_LENGTH as STATE_MAX_SPONSOR
 from opencivicquery.sources.openstates import MAX_TEXT_LENGTH as STATE_MAX_TEXT
 from opencivicquery.sources.openstates import OPENSTATES_HOST, OpenStates
+from opencivicquery.sources.public_archive import MAX_TEXT_LENGTH as ARCHIVE_MAX_TEXT
 from opencivicquery.sources.sec_edgar import DEFAULT_LIMIT as SEC_DEFAULT_LIMIT
 from opencivicquery.sources.sec_edgar import MAX_COMPANY_LENGTH, MAX_FORM_TYPES, SecEdgar
 from opencivicquery.sources.sec_edgar import MAX_LIMIT as SEC_MAX_LIMIT
 from opencivicquery.sources.sec_edgar import SUBMISSIONS_HOST as SEC_HOST
+from opencivicquery.sources.sfbos_archive import DEFAULT_LIMIT as BLA_DEFAULT_LIMIT
+from opencivicquery.sources.sfbos_archive import MAX_LIMIT as BLA_MAX_LIMIT
+from opencivicquery.sources.sfbos_archive import SFBOS_ARCHIVE_HOST, SfBosArchive
+from opencivicquery.sources.sfelections import SFELECTIONS_HOST, SfElections
 from opencivicquery.sources.sfgov import MAX_AGENCY_LENGTH as SFGOV_MAX_AGENCY
 from opencivicquery.sources.sfgov import MAX_PAGE_ID as SFGOV_MAX_PAGE_ID
 from opencivicquery.sources.sfgov import MAX_TEXT_LENGTH as SFGOV_MAX_TEXT
 from opencivicquery.sources.sfgov import SFGOV_HOST, SfGov
 from opencivicquery.sources.sfgov_copy import CopyReader, copy_store
+from opencivicquery.sources.sfgovtv import DEFAULT_LIMIT as SFGOVTV_DEFAULT_LIMIT
+from opencivicquery.sources.sfgovtv import MAX_LIMIT as SFGOVTV_MAX_LIMIT
+from opencivicquery.sources.sfgovtv import SFGOVTV_HOST, START_TIME_PATTERN, SfGovTv
 from opencivicquery.sources.socrata import SocrataNetwork
 from opencivicquery.sources.usaspending import DEFAULT_LIMIT as AWARDS_DEFAULT_LIMIT
 from opencivicquery.sources.usaspending import (
@@ -128,7 +139,13 @@ SERVER_GUIDE = (
     "IRS Form 990 filings, call search_nonprofits and then get_nonprofit_filings. For news, "
     "meeting pages, and documents on San Francisco's city website, SF.gov, call "
     "find_sfgov_news, find_sfgov_meetings, and search_sfgov; get_sfgov_page returns the "
-    "text of one news or meeting page. For California state bills, their authors, actions, "
+    "text of one news or meeting page. For San Francisco meeting videos and what was said, "
+    "call find_sfgovtv_videos and get_sfgovtv_transcript. For Budget and Legislative Analyst "
+    "report links, call search_budget_analyst_reports. For San Francisco elections, call "
+    "find_sf_election_results and get_sf_election_summary. For SFUSD Board of Education "
+    "meetings and agenda items, call find_sfusd_board_meetings and get_sfusd_board_agenda. "
+    "For California state bills, their "
+    "authors, actions, "
     "and how each legislator voted, call search_california_bills and get_california_bill. "
     "Before you tell a reporter to file a San Francisco public records request, call "
     "search_records_requests to see whether someone already asked for the record, and "
@@ -178,6 +195,10 @@ class AppState:
     census: CensusData | None = None
     nonprofits: NonprofitExplorer | None = None
     records_requests: RecordsRequests | None = None
+    sfgovtv: SfGovTv | None = None
+    sfbos_archive: SfBosArchive | None = None
+    sfelections: SfElections | None = None
+    boarddocs: BoardDocs | None = None
     muckrock: MuckRock | None = None
     sfgov: SfGov | None = None
     openstates: OpenStates | None = None
@@ -278,6 +299,12 @@ LEGISTAR_CLIENT_FIELD = Field(
 )
 
 DATE_FIELD = Field(description="A date as YYYY-MM-DD.", min_length=10, max_length=10)
+ELECTION_RELEASE_ID_FIELD = Field(
+    description="A release ID from find_sf_election_results, such as 20241105_3. "
+    "Give either release_id or release_date.",
+    min_length=8,
+    max_length=11,
+)
 SFGOV_AGENCY_FIELD = Field(
     description=(
         "The department or public body exactly as SF.gov names it, such as Police "
@@ -522,6 +549,14 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             stack.push_async_callback(state.nonprofits.close)
             state.records_requests = RecordsRequests()
             stack.push_async_callback(state.records_requests.close)
+            state.sfgovtv = SfGovTv()
+            stack.push_async_callback(state.sfgovtv.close)
+            state.sfbos_archive = SfBosArchive()
+            stack.push_async_callback(state.sfbos_archive.close)
+            state.sfelections = SfElections()
+            stack.push_async_callback(state.sfelections.close)
+            state.boarddocs = BoardDocs()
+            stack.push_async_callback(state.boarddocs.close)
             state.muckrock = MuckRock(
                 username=settings.muckrock_username,
                 password=_secret(settings.muckrock_password),
@@ -1335,6 +1370,276 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             arguments=arguments,
             host=NEXTREQUEST_HOST,
             prepare=lambda state_: records_requests(state_).get_request(**arguments),
+        )
+
+    def sfgovtv(state: AppState) -> SfGovTv:
+        if state.sfgovtv is None:
+            raise RuntimeError("The SFGovTV archive source was not built")
+        return state.sfgovtv
+
+    @tool(
+        name="find_sfgovtv_videos",
+        description=(
+            "Find videos in a San Francisco public body's SFGovTV archive, newest first. "
+            "The body text must identify one archive. Filter by meeting date and words in "
+            "the meeting name. The result gives video, agenda, minutes, and caption links "
+            "where applicable. Use the clip number with get_sfgovtv_transcript. Same response "
+            "shape and rules as query_dataset."
+        ),
+    )
+    async def find_sfgovtv_videos(
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        body: Annotated[
+            str,
+            Field(
+                description="Part of one archive name, such as Board of Supervisors.",
+                min_length=1,
+                max_length=ARCHIVE_MAX_TEXT,
+            ),
+        ],
+        start_date: Annotated[str | None, DATE_FIELD] = None,
+        end_date: Annotated[str | None, DATE_FIELD] = None,
+        text: Annotated[
+            str | None,
+            Field(
+                description="Words that must all appear in the meeting name.",
+                min_length=1,
+                max_length=ARCHIVE_MAX_TEXT,
+            ),
+        ] = None,
+        limit: Annotated[int, Field(ge=1, le=SFGOVTV_MAX_LIMIT)] = SFGOVTV_DEFAULT_LIMIT,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {
+            "body": body,
+            "start_date": start_date,
+            "end_date": end_date,
+            "text": text,
+            "limit": limit,
+        }
+        return await run_lookup(
+            ctx,
+            action="find_sfgovtv_videos",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=SFGOVTV_HOST,
+            prepare=lambda state_: sfgovtv(state_).find_videos(**arguments),
+        )
+
+    @tool(
+        name="get_sfgovtv_transcript",
+        description=(
+            "Read a San Francisco SFGovTV meeting's live captions. Search for a phrase or "
+            "read the captions in file order from an optional start time. "
+            "Use a clip number from find_sfgovtv_videos. Check "
+            "any quote against the video. Same response shape and rules as query_dataset."
+        ),
+    )
+    async def get_sfgovtv_transcript(
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        clip_id: Annotated[
+            str,
+            Field(
+                description="The clip number as text, such as 53605.", min_length=1, max_length=7
+            ),
+        ],
+        text: Annotated[
+            str | None,
+            Field(
+                description="An optional whole-word phrase to find in the captions.",
+                min_length=1,
+                max_length=ARCHIVE_MAX_TEXT,
+            ),
+        ] = None,
+        start_time: Annotated[
+            str | None,
+            Field(
+                description="Start at the first caption cue at or after this HH:MM:SS time.",
+                pattern=START_TIME_PATTERN,
+            ),
+        ] = None,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {"clip_id": clip_id, "text": text, "start_time": start_time}
+        return await run_lookup(
+            ctx,
+            action="get_sfgovtv_transcript",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=SFGOVTV_HOST,
+            prepare=lambda state_: sfgovtv(state_).get_transcript(**arguments),
+        )
+
+    def sfbos_archive(state: AppState) -> SfBosArchive:
+        if state.sfbos_archive is None:
+            raise RuntimeError("The Budget and Legislative Analyst archive source was not built")
+        return state.sfbos_archive
+
+    @tool(
+        name="search_budget_analyst_reports",
+        description=(
+            "Find San Francisco Budget and Legislative Analyst reports in the Board of "
+            "Supervisors archive by title words and section year, newest first. The result "
+            "gives report dates and PDF links. Newer reports may be on SF.gov. Same response "
+            "shape and rules as query_dataset."
+        ),
+    )
+    async def search_budget_analyst_reports(
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        text: Annotated[
+            str | None,
+            Field(
+                description="Words that must all appear in the report title.",
+                min_length=1,
+                max_length=ARCHIVE_MAX_TEXT,
+            ),
+        ] = None,
+        start_year: Annotated[int | None, Field(ge=1, le=9999)] = None,
+        end_year: Annotated[int | None, Field(ge=1, le=9999)] = None,
+        limit: Annotated[int, Field(ge=1, le=BLA_MAX_LIMIT)] = BLA_DEFAULT_LIMIT,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {"text": text, "start_year": start_year, "end_year": end_year, "limit": limit}
+        return await run_lookup(
+            ctx,
+            action="search_budget_analyst_reports",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=SFBOS_ARCHIVE_HOST,
+            prepare=lambda state_: sfbos_archive(state_).search_reports(**arguments),
+        )
+
+    def sfelections(state: AppState) -> SfElections:
+        if state.sfelections is None:
+            raise RuntimeError("The San Francisco elections archive source was not built")
+        return state.sfelections
+
+    @tool(
+        name="find_sf_election_results",
+        description=(
+            "Find report file links for a San Francisco election by election date. "
+            "The result lists available release IDs and defaults to the newest vote count release. "
+            "Same response shape and rules as query_dataset."
+        ),
+    )
+    async def find_sf_election_results(
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        election_date: Annotated[str, DATE_FIELD],
+        release_date: Annotated[str | None, DATE_FIELD] = None,
+        release_id: Annotated[str | None, ELECTION_RELEASE_ID_FIELD] = None,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {"election_date": election_date, "release_date": release_date}
+        if release_id is not None:
+            arguments["release_id"] = release_id
+        return await run_lookup(
+            ctx,
+            action="find_sf_election_results",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=SFELECTIONS_HOST,
+            prepare=lambda state_: sfelections(state_).find_results(**arguments),
+        )
+
+    @tool(
+        name="get_sf_election_summary",
+        description=(
+            "Read turnout, precincts reported, and candidate or choice votes from a San Francisco "
+            "election summary. Select a release ID or date, or use the newest vote count release. "
+            "The summary gives first-choice votes for ranked-choice contests. "
+            "Same response shape and rules as query_dataset."
+        ),
+    )
+    async def get_sf_election_summary(
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        election_date: Annotated[str, DATE_FIELD],
+        contest: Annotated[
+            str | None,
+            Field(
+                description="Words that must all appear in the contest name.",
+                min_length=1,
+                max_length=ARCHIVE_MAX_TEXT,
+            ),
+        ] = None,
+        release_date: Annotated[str | None, DATE_FIELD] = None,
+        release_id: Annotated[str | None, ELECTION_RELEASE_ID_FIELD] = None,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {
+            "election_date": election_date,
+            "contest": contest,
+            "release_date": release_date,
+        }
+        if release_id is not None:
+            arguments["release_id"] = release_id
+        return await run_lookup(
+            ctx,
+            action="get_sf_election_summary",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=SFELECTIONS_HOST,
+            prepare=lambda state_: sfelections(state_).get_summary(**arguments),
+        )
+
+    def boarddocs(state: AppState) -> BoardDocs:
+        if state.boarddocs is None:
+            raise RuntimeError("The SFUSD BoardDocs archive source was not built")
+        return state.boarddocs
+
+    @tool(
+        name="find_sfusd_board_meetings",
+        description=(
+            "Find SFUSD Board of Education meetings by date and words in the meeting name, "
+            "newest first. Use a meeting ID with get_sfusd_board_agenda. "
+            "Same response shape and rules as query_dataset."
+        ),
+    )
+    async def find_sfusd_board_meetings(
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        start_date: Annotated[str | None, DATE_FIELD] = None,
+        end_date: Annotated[str | None, DATE_FIELD] = None,
+        text: Annotated[
+            str | None,
+            Field(
+                description="Words that must all appear in the meeting name.",
+                min_length=1,
+                max_length=ARCHIVE_MAX_TEXT,
+            ),
+        ] = None,
+        limit: Annotated[int, Field(ge=1, le=BOARD_MAX_LIMIT)] = BOARD_DEFAULT_LIMIT,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {"start_date": start_date, "end_date": end_date, "text": text, "limit": limit}
+        return await run_lookup(
+            ctx,
+            action="find_sfusd_board_meetings",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=BOARDDOCS_HOST,
+            prepare=lambda state_: boarddocs(state_).find_meetings(**arguments),
+        )
+
+    @tool(
+        name="get_sfusd_board_agenda",
+        description=(
+            "Read one SFUSD Board of Education meeting’s agenda categories, item titles, "
+            "action types, and attachment flags. Use the ID from find_sfusd_board_meetings. "
+            "Same response shape and rules as query_dataset."
+        ),
+    )
+    async def get_sfusd_board_agenda(
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        meeting_id: Annotated[str, Field(pattern=MEETING_ID_PATTERN)],
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {"meeting_id": meeting_id}
+        return await run_lookup(
+            ctx,
+            action="get_sfusd_board_agenda",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=BOARDDOCS_HOST,
+            prepare=lambda state_: boarddocs(state_).get_agenda(**arguments),
         )
 
     def muckrock(state: AppState) -> MuckRock:

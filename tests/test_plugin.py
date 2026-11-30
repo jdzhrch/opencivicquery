@@ -102,6 +102,15 @@ def test_skill_front_matter_names_the_skill_folder() -> None:
     assert 100 < len(fields["description"]) <= 1024
 
 
+def test_skill_serializes_lookups_for_slow_archives() -> None:
+    text = (SKILL / "SKILL.md").read_text()
+    guidance = next(line for line in text.splitlines() if "queued call gives up" in line)
+    assert "one at a time" in guidance
+    assert "Wait for each result" in guidance
+    assert "20 seconds" in guidance
+    assert all(group in guidance for group in ("SFGovTV", "budget analyst", "election", "SFUSD"))
+
+
 def test_skill_mentions_only_tools_the_server_offers() -> None:
     tools = server_tool_names()
     text = (SKILL / "SKILL.md").read_text()
@@ -114,6 +123,7 @@ def test_skill_mentions_only_tools_the_server_offers() -> None:
         "event_guid",
         "action_since",
         "leginfo_url",
+        "start_time",
     }
 
     assert tools == {
@@ -133,6 +143,13 @@ def test_skill_mentions_only_tools_the_server_offers() -> None:
         "get_nonprofit_filings",
         "search_records_requests",
         "get_records_request",
+        "find_sfgovtv_videos",
+        "get_sfgovtv_transcript",
+        "search_budget_analyst_reports",
+        "find_sf_election_results",
+        "get_sf_election_summary",
+        "find_sfusd_board_meetings",
+        "get_sfusd_board_agenda",
         "search_muckrock_requests",
         "get_muckrock_request",
         "find_sfgov_news",

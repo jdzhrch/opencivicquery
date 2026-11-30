@@ -27,7 +27,7 @@ def builder() -> ModuleType:
 
 def sfgov_tool_names() -> set[str]:
     source = (ROOT / "src" / "opencivicquery" / "mcp_server.py").read_text()
-    return set(re.findall(r'@tool\(\s*name="([a-z_]*sfgov[a-z_]*)"', source))
+    return set(re.findall(r'@tool\(\s*name="([a-z_]+_sfgov(?:_[a-z_]+)?)"', source))
 
 
 def test_the_manifest_runs_the_entry_file_with_uv_and_lists_the_sfgov_tools() -> None:

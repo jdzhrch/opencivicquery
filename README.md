@@ -167,6 +167,78 @@ Many San Francisco departments take public records requests on one [NextRequest 
 
 The server reads the JSON interface behind the portal's own pages on one host, `sanfrancisco.nextrequest.com`, needs no key, and identifies itself as OpenCivicQuery. It returns links to request and document pages without requesting them, and it does not open or copy the documents. This project found no public documentation for the interface, so every caveat comes from a live check on 2026-11-28. The portal lists only requests a department filed there and published: the Police Department and the Sheriff's Office run their own portals, and some departments take requests by email. Requests and documents carry retention dates on the portal, so older ones can disappear; each listed document shows its date. A closed request with no documents can mean a denial, no records, records sent only to the requester, or an answer sent another way, and answers say so. Rows leave out the portal's requester and staff contact fields, replace email addresses and phone numbers in request and history text with a marker, and keep only the date from a history event's byline. History event text is capped the same way: at most 30,000 characters in one answer, short events whole, no event over 4,000 characters. An answer lists at most 50 documents and gives the portal's count of the rest. An answer with shortened text or documents left out is marked partial. Names and street addresses that a requester wrote into the request stay as the portal publishes them, and every answer tells the assistant not to repeat them.
 
+## San Francisco meeting videos and captions
+
+`find_sfgovtv_videos` reads `/ViewPublisher.php?view_id=<id>` on
+`sanfrancisco.granicus.com`. Pick one of the 82 named archives and filter by meeting date
+and words in the meeting name. An exact archive name takes priority over a partial name.
+The tool lists the newest 20 matches by default, up to 100 per call. Counts refer to
+readable video listings that match the filters. The answer is partial if the tool
+skips rows that lack a usable video link for that archive. It returns links to the video,
+agenda, minutes if available, and caption file. The search never opens those links.
+
+`get_sfgovtv_transcript` reads `/videos/<clip_id>/captions.vtt` on the same host. It
+reads cues in file order and returns passages of about a minute. Use `start_time`
+(`HH:MM:SS`) to begin at the first cue at or after that time. The answer provides a
+time to resume when the 30,000-character limit interrupts the read. The resume time
+has one-second precision, so the next call can repeat cues near the boundary. Phrase searches
+match consecutive whole words across cues and ignore case and punctuation. The tool
+merges overlapping or adjacent passages and reports occurrence and passage counts
+separately. Live captions can misspell words or mishear names and numbers. Check each
+quote against the video. A missing file leaves caption availability uncertain.
+
+For each archive host, the server runs one lookup at a time per process, leaves at least
+one second between requests, and pauses for 60 seconds after HTTP 429. A lookup leaves
+the queue after 20 seconds if it cannot start. The video and caption tools read at most
+8 MB per response.
+
+## San Francisco Budget and Legislative Analyst reports
+
+`search_budget_analyst_reports` reads `/budget-legislative-analyst-reports` on
+`sfbos.archive.sf.gov`. It searches report titles and archive section years and gives the
+newest 50 matches by default, up to 200 per call. Dates use `YYYY-MM-DD` or `YYYY-MM`
+according to the listing’s precision. The date is empty if the listing provides neither.
+Items without a section year remain in searches without year filters. The tool returns
+PDF links and never opens them. The answer gives the newest readable listing date and
+points to SF.gov for possible newer reports. If the tool cannot read a report entry,
+the answer gives the skipped item count and marks the result partial. It reads at most
+4 MB per response.
+
+## San Francisco election results
+
+`find_sf_election_results` reads `/results/<YYYYMMDD>w/detail.html` on
+`sfelections.org`. It tries `detail.php` if the first path returns HTTP 404.
+It lists release IDs and returns report file links. Both election tools default to the
+newest vote count release. Use `release_id` for a specific release or `release_date`
+for the latest release on that date. A pre-election zero report requires an explicit
+selection. The results page also gives access to ballot images and documentation.
+`get_sf_election_summary` reads the same detail page, then reads
+`/results/<YYYYMMDD>/data/<release_id>/summary.xml` on
+`www.sfelections.org` only if the selected release lists that exact link. It returns
+registration, turnout, precinct counts, total votes, and votes and percentages for each
+choice. It includes undervotes, overvotes, and the vote-for count when the XML gives them.
+Named write-ins break down the aggregate write-in count when the XML lists them.
+The 30,000-character row limit cuts whole contests and reports their names. A
+preliminary release gives an unofficial count. Ranked-choice summary votes are first
+choices. Use the same release’s ranked-choice rounds to establish the winner.
+
+The server caps each response at 8 MB, runs one lookup at a time per process, leaves
+at least one second between requests, and pauses for 60 seconds after HTTP 429.
+A lookup leaves the queue after 20 seconds if it cannot start.
+
+## SFUSD Board of Education meetings
+
+`find_sfusd_board_meetings` and `get_sfusd_board_agenda` send read-only form posts to
+`BD-GetMeetingsList?open` and `BD-GetAgenda?open` under
+`https://go.boarddocs.com/ca/sfusd/Board.nsf/`. The meeting search returns the
+newest 20 matches by default, up to 100. The agenda gives category and item names,
+action types, and attachment flags. The tools return meeting links for the reader
+to open. They read the agenda list only. Item details and attachments stay on BoardDocs.
+
+The server caps each response at 8 MB, runs one lookup at a time per process, leaves
+at least one second between requests, and pauses for 60 seconds after HTTP 429.
+A lookup leaves the queue after 20 seconds if it cannot start.
+
 ## Federal court opinions
 
 `search_court_opinions` searches the [United States Courts Opinions](https://www.govinfo.gov/app/collection/uscourts) collection on GovInfo, which holds opinions from selected federal courts, generally from 2004 on. Each search returns GovInfo's count of matching opinion documents, the top-ranked page with public GovInfo links, and caveats about coverage, ranking, and dates. It needs a free api.data.gov key in `OPENCIVICQUERY_GOVINFO_API_KEY`, which the server sends only in a request header and never in a link or a snapshot.

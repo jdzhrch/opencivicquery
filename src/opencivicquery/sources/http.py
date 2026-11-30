@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -10,6 +12,8 @@ import httpx
 
 from opencivicquery import DEFAULT_USER_AGENT
 from opencivicquery.sources.base import (
+    Lookup,
+    PreparedLookup,
     SourceAnswerNotJson,
     SourceError,
     SourceQueryError,
@@ -56,10 +60,17 @@ class FixedHostClient:
         json_body: Any = None,
         form_body: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
+        skip_body_statuses: frozenset[int] = frozenset(),
     ) -> tuple[int, bytes]:
         """Return the status code and body. Network failures raise SourceError."""
         status, _, content = await self.send_with_headers(
-            method, url, params=params, json_body=json_body, form_body=form_body, headers=headers
+            method,
+            url,
+            params=params,
+            json_body=json_body,
+            form_body=form_body,
+            headers=headers,
+            skip_body_statuses=skip_body_statuses,
         )
         return status, content
 
@@ -73,6 +84,7 @@ class FixedHostClient:
         form_body: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
         trace: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
+        skip_body_statuses: frozenset[int] = frozenset(),
     ) -> tuple[int, httpx.Headers, bytes]:
         """Return the status code, response headers, and body.
 
@@ -81,6 +93,7 @@ class FixedHostClient:
         whatever cookies sources set, and one caller's answer must never shape another
         caller's request. trace, when given, receives the name of each network event of
         this request, such as http11.send_request_body.started.
+        For a status in skip_body_statuses, the content is empty.
         """
         request = self._client.build_request(
             method,
@@ -96,6 +109,8 @@ class FixedHostClient:
         try:
             response = await self._client.send(request, stream=True, follow_redirects=False)
             try:
+                if response.status_code in skip_body_statuses:
+                    return response.status_code, response.headers, b""
                 content = bytearray()
                 async for chunk in response.aiter_bytes():
                     content.extend(chunk)
@@ -158,6 +173,82 @@ class FixedHostClient:
     async def close(self) -> None:
         if self._owns_client:
             await self._client.aclose()
+
+
+class LookupPacing:
+    """Run one lookup at a time for a source and pause after HTTP 429."""
+
+    QUEUE_WAIT_SECONDS = 20
+
+    def __init__(
+        self,
+        source_name: str,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._source_name = source_name
+        self._clock = clock
+        self._sleep = sleep
+        self._lock = asyncio.Lock()
+        self._next_start = 0.0
+        self._paused_until = 0.0
+
+    def _refuse_while_paused(self) -> None:
+        left = self._paused_until - self._clock()
+        if left > 0:
+            raise SourceQueryError(
+                f"{self._source_name} lookups are paused. Try again in about "
+                f"{max(1, round(left))} seconds.",
+                code="SOURCE_RATE_LIMITED",
+            )
+
+    async def wait_between_requests(self) -> None:
+        """Wait before the next request inside a prepared lookup."""
+        await self._sleep(1)
+
+    def prepare(
+        self, host: str, arguments: dict[str, Any], run: Callable[[], Awaitable[Lookup]]
+    ) -> PreparedLookup:
+        self._refuse_while_paused()
+
+        async def queued() -> Lookup:
+            acquired = False
+            try:
+                try:
+                    async with asyncio.timeout(self.QUEUE_WAIT_SECONDS):
+                        await self._lock.acquire()
+                        acquired = True
+                        self._refuse_while_paused()
+                        wait = self._next_start - self._clock()
+                        if wait > 0:
+                            await self._sleep(wait)
+                except TimeoutError as exc:
+                    raise SourceQueryError(
+                        f"{self._source_name} lookups are busy. "
+                        f"Nothing was sent after {self.QUEUE_WAIT_SECONDS:g} seconds in the queue. "
+                        "Try again shortly.",
+                        code="SOURCE_BUSY",
+                    ) from exc
+                try:
+                    return await run()
+                except SourceQueryError as exc:
+                    if exc.http_status != 429:
+                        raise
+                    self._paused_until = self._clock() + 60
+                    raise SourceQueryError(
+                        f"{self._source_name} asked this server to slow down. "
+                        "Try again in a minute.",
+                        code="SOURCE_RATE_LIMITED",
+                        http_status=429,
+                    ) from exc
+                finally:
+                    self._next_start = self._clock() + 1
+            finally:
+                if acquired:
+                    self._lock.release()
+
+        return PreparedLookup(host=host, arguments=arguments, run=queued)
 
 
 def source_reason(payload: Any) -> str:

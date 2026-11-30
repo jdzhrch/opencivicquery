@@ -2064,3 +2064,138 @@ async def test_a_long_muckrock_request_fits_one_answer_with_its_snapshot_first(
     assert "’" in text and "\\u2019" not in text
     assert text.index('"snapshot"') < text.index('"rows"')
     assert opened.structured_content["completeness"] == "truncated"
+
+
+@pytest.mark.asyncio
+async def test_public_archive_tools_return_citable_results_over_mcp(
+    monkeypatch: pytest.MonkeyPatch,
+    write_deployment: Callable[..., Path],
+    tmp_path: Path,
+) -> None:
+    from opencivicquery.sources.boarddocs import BoardDocs
+    from opencivicquery.sources.http import LookupPacing
+    from opencivicquery.sources.sfbos_archive import SfBosArchive
+    from opencivicquery.sources.sfelections import SfElections
+    from opencivicquery.sources.sfgovtv import SfGovTv
+
+    fixtures = Path(__file__).parent / "fixtures"
+    calls = []
+    pages = {
+        "/ViewPublisher.php": fixtures / "sfgovtv/viewpublisher_10.html",
+        "/videos/53605/captions.vtt": fixtures / "sfgovtv/captions_53605.vtt",
+        "/budget-legislative-analyst-reports": fixtures / "sfbos_archive/reports.html",
+        "/results/20241105w/detail.html": fixtures / "sfelections/detail_20241105.html",
+        "/results/20241105/data/20241203/summary.xml": fixtures
+        / "sfelections/summary_20241105.xml",
+        "/ca/sfusd/Board.nsf/BD-GetMeetingsList": fixtures / "boarddocs/meetings.json",
+        "/ca/sfusd/Board.nsf/BD-GetAgenda": fixtures / "boarddocs/agenda_DZJPWK669DE3.html",
+    }
+
+    async def sleep(_: float) -> None:
+        return None
+
+    def archive_response(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.host, request.url.path))
+        page = pages.get(request.url.path)
+        return httpx.Response(200, content=page.read_bytes()) if page else httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(archive_response)) as archive_client:
+        monkeypatch.setattr(
+            mcp_server,
+            "SfGovTv",
+            lambda: SfGovTv(client=archive_client, pacing=LookupPacing("Video", sleep=sleep)),
+        )
+        monkeypatch.setattr(
+            mcp_server,
+            "SfBosArchive",
+            lambda: SfBosArchive(
+                client=archive_client, pacing=LookupPacing("Reports", sleep=sleep)
+            ),
+        )
+        monkeypatch.setattr(
+            mcp_server,
+            "SfElections",
+            lambda: SfElections(
+                client=archive_client, pacing=LookupPacing("Elections", sleep=sleep)
+            ),
+        )
+        monkeypatch.setattr(
+            mcp_server,
+            "BoardDocs",
+            lambda: BoardDocs(client=archive_client, pacing=LookupPacing("BoardDocs", sleep=sleep)),
+        )
+        server, http_client, _, _ = build_test_server(monkeypatch, write_deployment, tmp_path)
+        question = {"reporter_question": "What can I cite about San Francisco?"}
+        try:
+            async with Client(server, mode="legacy") as client:
+                videos = await client.call_tool(
+                    "find_sfgovtv_videos",
+                    question | {"body": "Board of Supervisors", "limit": 1},
+                )
+                captions = await client.call_tool(
+                    "get_sfgovtv_transcript",
+                    question | {"clip_id": "53605", "start_time": "00:00:20"},
+                )
+                reports = await client.call_tool("search_budget_analyst_reports", question)
+                election = question | {"election_date": "2024-11-05"}
+                election_files = await client.call_tool(
+                    "find_sf_election_results", election | {"release_id": "20241203"}
+                )
+                election_summary = await client.call_tool(
+                    "get_sf_election_summary",
+                    election | {"contest": "mayor", "release_id": "20241203"},
+                )
+                board_meetings = await client.call_tool(
+                    "find_sfusd_board_meetings", question | {"limit": 1}
+                )
+                board_agenda = await client.call_tool(
+                    "get_sfusd_board_agenda", question | {"meeting_id": "DZJPWK669DE3"}
+                )
+                no_captions = await client.call_tool(
+                    "get_sfgovtv_transcript", question | {"clip_id": "53606"}
+                )
+                refused = await client.call_tool(
+                    "get_sfgovtv_transcript", question | {"clip_id": "../1"}
+                )
+        finally:
+            await http_client.aclose()
+
+    assert videos.structured_content["completeness"] == "truncated"
+    assert captions.structured_content["rows"][0]["start_time"] == "00:00:21"
+    assert reports.structured_content["rows"][0]["date"] == "2026-04-13"
+    assert no_captions.structured_content["rows"] == []
+    assert no_captions.structured_content["completeness"] == "unknown"
+    assert election_files.structured_content["rows"][0]["is_final"] is True
+    assert election_files.structured_content["rows"][0]["release_id"] == "20241203"
+    assert election_summary.structured_content["rows"][1]["contest_name"] == "MAYOR"
+    assert board_meetings.structured_content["completeness"] == "truncated"
+    assert board_agenda.structured_content["rows"][1]["has_attachment"] is True
+    for result in (
+        videos,
+        captions,
+        reports,
+        election_files,
+        election_summary,
+        board_meetings,
+        board_agenda,
+        no_captions,
+    ):
+        assert result.is_error is False
+        payload = QueryResponse.model_validate(result.structured_content)
+        assert payload.warnings and payload.presentation_rules and payload.query_url
+        assert payload.snapshot.snapshot_id
+        assert list(json.loads(result.content[0].text))[-1] == "rows"
+    assert len(list((tmp_path / "snapshots").rglob("*.json"))) == 8
+    assert refused.is_error is True
+    assert refused.structured_content["error"]["code"] == "QUERY_REJECTED"
+    assert calls == [
+        ("sanfrancisco.granicus.com", "/ViewPublisher.php"),
+        ("sanfrancisco.granicus.com", "/videos/53605/captions.vtt"),
+        ("sfbos.archive.sf.gov", "/budget-legislative-analyst-reports"),
+        ("sfelections.org", "/results/20241105w/detail.html"),
+        ("sfelections.org", "/results/20241105w/detail.html"),
+        ("www.sfelections.org", "/results/20241105/data/20241203/summary.xml"),
+        ("go.boarddocs.com", "/ca/sfusd/Board.nsf/BD-GetMeetingsList"),
+        ("go.boarddocs.com", "/ca/sfusd/Board.nsf/BD-GetAgenda"),
+        ("sanfrancisco.granicus.com", "/videos/53606/captions.vtt"),
+    ]
