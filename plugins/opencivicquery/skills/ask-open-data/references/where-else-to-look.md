@@ -188,15 +188,16 @@ NYSCEF's terms forbid automated access, and New York's eCourts sites block autom
 
 ### San Francisco Department of Elections results
 - **Holds:** official results for San Francisco elections back to 1995. For recent elections the reports include a Statement of the Vote by precinct, district, and neighborhood, in PDF and Excel, and a Cast Vote Record of ballot-level data, in JSON. The rounds of ranked-choice contests for city offices are published on the same election pages. File sets for older elections were not checked.
-- **Access:** open by hand in a browser; the election pages refuse programs. Election-night and canvass reports are preliminary, and the final report is the certified one.
+- **Access:** the election pages on sfelections.org. Election-night and canvass reports are preliminary, and the final report is the certified one.
 - **Cost:** free, no login.
 - **Steps:** open https://www.sf.gov/results, which lists certified results by election date from 2026 back to 1995, and follow the election's link to its page on sfelections.org, such as https://www.sfelections.org/results/20241105w/index.html for November 5, 2024. The address pattern changes by year, so start from the list. For results by precinct, district, or neighborhood, download the Statement of the Vote in Excel. For ballot-level analysis, download the Cast Vote Record. For the rounds of a ranked-choice contest, use the ranked-choice results on the same election page. State and federal contests in San Francisco also appear in the California Secretary of State's Statement of Vote, a free official source with county tables in PDF and XLSX for each statewide election; it has no city contests.
-- **The tools reach:** no results. DataSF holds precinct boundaries and a history of ballot measures since 1907.
-- **Ask:** the department lists no media contact; its general mailbox, in the request channels file, takes records requests. Questions worth sending: whether past elections have the same precinct files, when results for a contest are final, and whether the department would publish its results files where programs may read them.
+- **The tools reach:** `find_sf_election_results` lists each release's report files with links, and `get_sf_election_summary` reads a release's summary: registration, turnout, and votes and percents for each contest, with a warning on ranked-choice contests and on counts that are not final. Statements of the Vote by precinct, ranked-choice rounds, and Cast Vote Records are returned as links and not read. DataSF holds precinct boundaries and a history of ballot measures since 1907.
+- **Ask:** the department lists no media contact; its general mailbox, in the request channels file, takes records requests. Questions worth sending: whether past elections have the same precinct files, and when results for a contest are final.
 - **Source:** https://www.sf.gov/results (checked 2026-11-26, page)
 - **Source:** https://www.sf.gov/november-5-2024-presidential-general-election-results-reporting-schedule (checked 2026-11-26, page)
 - **Source:** https://www.sfelections.org/results/20241105w/index.html (checked 2026-11-26, live)
 - **Source:** https://www.sos.ca.gov/elections/prior-elections/statewide-election-results (checked 2026-11-26, page)
+- **Source:** https://sfelections.org/results/20261103w/detail.html (checked 2026-11-29, live)
 
 ### Ballotpedia
 - **Holds:** encyclopedia pages on candidates, officeholders, elections, results, and ballot measures across the country, republished from official records.
@@ -255,18 +256,18 @@ NYSCEF's terms forbid automated access, and New York's eCourts sites block autom
 
 ### San Francisco Board of Education (BoardDocs)
 - **Holds:** San Francisco Unified School District Board of Education agendas, attached documents such as resolutions, budget presentations, school plans, labor contracts, and reports, and the board's minutes.
-- **Access:** read in a browser; BoardDocs refuses programs.
+- **Access:** BoardDocs; attached documents open in a browser.
 - **Cost:** free, no login.
 - **Steps:** open the district's calendar page, https://www.sfusd.edu/about-sfusd/board-education/board-meeting-calendar-and-agendas, which lists each meeting with a short agenda and a link to the full agenda on BoardDocs. Pick the meeting, then the agenda item; attached documents open from the item.
-- **The tools reach:** nothing. Video of meetings with caption transcripts is on SFGovTV, at https://sanfrancisco.granicus.com/ViewPublisher.php?view_id=47. For what was said, see the transcript services below.
+- **The tools reach:** `find_sfusd_board_meetings` lists the board's meetings since 2017, and `get_sfusd_board_agenda` reads a meeting's agenda: categories, items, action type, and whether an item has an attachment. Attached documents and minutes are not read. Video of meetings with live captions is on SFGovTV, at https://sanfrancisco.granicus.com/ViewPublisher.php?view_id=47; `find_sfgovtv_videos` with the body SFUSD Board of Education lists them, and `get_sfgovtv_transcript` reads what was said.
 - **Ask:** the Board of Education Office, boardoffice@sfusd.edu or (415) 241-6427. Records requests go to the district's records mailbox, in the request channels file.
 - **Source:** https://www.sfusd.edu/about-sfusd/board-education/board-meeting-calendar-and-agendas (checked 2026-11-26, page)
-- **Source:** https://go.boarddocs.com/ca/sfusd/Board.nsf/Public (checked 2026-11-26, live)
+- **Source:** https://go.boarddocs.com/ca/sfusd/Board.nsf/Public (checked 2026-11-29, live)
 - **Source:** https://sanfrancisco.granicus.com/ViewPublisher.php?view_id=47 (checked 2026-11-26, live)
 
 ## Public meeting transcripts
 
-OpenCivicQuery reads Legistar meeting records, such as agenda items, actions, and votes, but not what was said. These services hold meeting transcripts.
+OpenCivicQuery reads Legistar meeting records, such as agenda items, actions, and votes. For San Francisco it also reads the live captions of meetings on SFGovTV (`find_sfgovtv_videos`, then `get_sfgovtv_transcript`); live captions are not checked and rarely name speakers, so a quote must be checked against the video. For other places, these services hold meeting transcripts.
 
 ### Hamlet
 - **Holds:** meeting transcripts tied to speakers and video; it describes coverage of more than 1,700 cities and counties.
